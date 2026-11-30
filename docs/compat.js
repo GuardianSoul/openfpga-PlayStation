@@ -19,8 +19,26 @@
   // Best first.
   const STATUSES = ['Playable', 'Minor issues', 'Major issues', 'Boots', "Doesn't boot"];
   const REGIONS = ['USA', 'Europe', 'Japan', 'Other'];
+  // What goes wrong: [id, the issue form's option, short label]. GitHub joins
+  // ticked options with ", ", so the options have no commas.
+  const KINDS = [
+    ['graphics', 'Graphics glitches', 'Graphics'],
+    ['slowdown', 'Slowdown or low frame rate', 'Slowdown'],
+    ['audio', 'Sound, music or CD audio', 'Sound'],
+    ['video', 'Video (FMV)', 'Video'],
+    ['crash', 'Crash or freeze', 'Crash or freeze'],
+    ['save', 'Memory card saves', 'Saves'],
+    ['controls', 'Controls', 'Controls'],
+    ['boot', "Doesn't start (black screen)", "Doesn't start"],
+    ['other', 'Something else', 'Other'],
+  ];
+  // What a vote or report with each status must say (the vote service checks the same).
+  const EXPLAINED = { 'Minor issues': ['kinds', 'scene', 'text'], 'Major issues': ['kinds', 'scene', 'text'],
+                      "Doesn't boot": ['kinds', 'scene', 'text'], 'Boots': ['scene', 'text'] };
+  const MIN_TEXT = 10;
   const FIELDS = { 'Game': 'game', 'Disc serial': 'serial', 'Region': 'region', 'Status': 'status',
-                   'Core version': 'version', 'Notes': 'notes', 'What goes wrong': 'notes' };
+                   'Core version': 'version', 'Notes': 'notes', 'What goes wrong': 'notes',
+                   'What kind of problem': 'kinds', 'Where in the game': 'scene' };
   const PLACES = /\b(USA|Europe|Japan|Asia|Australia|Canada|Korea|Taiwan|China|Brazil|Russia|Scandinavia|Germany|France|Italy|Spain|Netherlands|Sweden|Portugal|Denmark|Norway|Finland|Belgium|Austria|Switzerland|Greece|Poland|UK|World)\b/;
   const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 };
 
@@ -53,6 +71,29 @@
     const t = String(text || '').toLowerCase().replace(/\u2019/g, "'");
     if (t.startsWith("doesn't") || t.startsWith('does not')) return "Doesn't boot";
     return STATUSES.find((s) => t.startsWith(s.toLowerCase())) || '';
+  }
+
+  // The form's ticked options, or kind ids, as ids.
+  function normalKinds(text) {
+    const list = Array.isArray(text) ? text : String(text || '').split(/[,\n]+/);
+    const ids = [];
+    for (const item of list) {
+      const t = String(item).trim().toLowerCase().replace(/\u2019/g, "'");
+      const kind = KINDS.find(([id, label, short]) => [id, label.toLowerCase(), short.toLowerCase()].includes(t));
+      if (kind && !ids.includes(kind[0])) ids.push(kind[0]);
+    }
+    return ids;
+  }
+
+  const kindLabel = (id) => (KINDS.find((k) => k[0] === id) || [id, id, id])[2];
+
+  // What a problem ({ kinds, scene, text }) with this status still has to say, or ''.
+  function missing(status, problem) {
+    const need = EXPLAINED[status] || [], p = problem || {};
+    if (need.includes('kinds') && !(p.kinds || []).length) return 'Pick what goes wrong.';
+    if (need.includes('scene') && !String(p.scene || '').trim()) return 'Say where in the game it happens.';
+    if (need.includes('text') && String(p.text || '').trim().length < MIN_TEXT) return 'Say what you see or hear.';
+    return '';
   }
 
   function normalRegion(text) {
@@ -181,12 +222,17 @@
       game: baseName(f.game || titleGame), serial,
       region: regionOfSerial(serial) || normalRegion(f.region),
       status: normalStatus(f.status), version: (f.version || '').trim().slice(0, 20), notes: (f.notes || '').slice(0, 2000),
+      kinds: normalKinds(f.kinds), scene: (f.scene || '').trim().slice(0, 200),
       date: (issue.created_at || '').slice(0, 10), number: Number(issue.number) || 0,
       url: /^https:\/\/github\.com\//.test(issue.html_url || '') ? issue.html_url : '',
       author: String(issue.user?.login || '').toLowerCase(), votes: 1 + Math.max(0, up - down),
       resolved: issue.state === 'closed',   // fixed: listed, but no longer sets the status
     };
     report.game = report.game.slice(0, 120);
+    // A new report below Playable says what goes wrong and where (the issue form
+    // requires it); one that doesn't is listed but doesn't count. Reports from
+    // before the form asked for that keep counting, like the votes from before.
+    report.vague = 'kinds' in f && Boolean(missing(report.status, { ...report, text: report.notes }));
     return report.game || report.serial ? report : null;
   }
 
@@ -273,7 +319,7 @@
     const known = released ? new Set(released) : null;
     const versions = Object.keys(votes || {}).filter((k) => entry.key && k.startsWith(entry.key + '|'))
       .map((k) => k.slice(entry.key.length + 1)).filter((v) => !known || known.has(v));
-    const rated = entry.reports.filter((r) => r.status && !r.resolved);
+    const rated = entry.reports.filter((r) => r.status && !r.resolved && !r.vague);
     const all = [...versions, ...rated.map((r) => r.rank)].filter((v) => !only || (v && !compareVersions(v, only)));
     const newest = all.sort((a, b) => compareVersions(b, a))[0] ?? '';
     const tally = {};
@@ -283,7 +329,9 @@
     for (const r of rated) if (!compareVersions(r.rank, newest) && (!only || all.length)) tally[r.status] = (tally[r.status] || 0) + (r.votes || 1);
     const status = Object.entries(tally).filter(([, n]) => n > 0)
       .sort((a, b) => b[1] - a[1] || STATUSES.indexOf(b[0]) - STATUSES.indexOf(a[0]))[0]?.[0] || '';
-    return Object.assign(entry, { status, version: all.length ? newest : '', tally });
+    const kinds = [...new Set(rated.filter((r) => !compareVersions(r.rank, newest) && r.status !== 'Playable')
+      .flatMap((r) => r.kinds || []))];
+    return Object.assign(entry, { status, version: all.length ? newest : '', tally, kinds });
   }
 
   // All report issues, a page of 100 at a time.
@@ -405,10 +453,10 @@
     return response.ok ? response.json() : {};
   }
 
-  // how: "json", "cue" or "other"; place: "handheld", "dock" or "both"; all empty removes the note.
-  async function sendNote(game, version, how, place, text, fetchImpl = fetch, base = VOTES) {
+  // note: { how: "json", "cue" or "other"; place: "handheld", "dock" or "both"; kinds; scene; text }; all empty removes it.
+  async function sendNote(game, version, note, fetchImpl = fetch, base = VOTES) {
     const response = await fetchImpl(`${base}/note`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ game, version, how, place, text }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ game, version, ...note }),
     });
     if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `the vote service answered ${response.status}`);
   }
@@ -418,10 +466,10 @@
     return response.ok ? response.json() : {};
   }
 
-  // status "" withdraws the vote.
-  async function sendVote(game, version, status, fetchImpl = fetch, base = VOTES) {
+  // status "" withdraws the vote. Below Playable, problem ({ kinds, scene, text, how, place }) says what goes wrong.
+  async function sendVote(game, version, status, problem, fetchImpl = fetch, base = VOTES) {
     const response = await fetchImpl(`${base}/vote`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ game, version, status }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ game, version, status, problem }),
     });
     if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `the vote service answered ${response.status}`);
   }
@@ -439,7 +487,7 @@
     return `https://github.com/${repo}/issues/new?${q}`;
   }
 
-  Object.assign(exports, { REPO, STATUSES, REGIONS, parseBody, normalSerial, regionOfSerial, normalStatus,
+  Object.assign(exports, { REPO, STATUSES, REGIONS, KINDS, EXPLAINED, normalKinds, kindLabel, missing, parseBody, normalSerial, regionOfSerial, normalStatus,
                            baseName, nameKey, compareVersions, loadGames, search, lookup, fromIssue, fromSeed,
                            group, build, decide, entryFor, fetchIssues, fetchVersions, fetchVotes, fetchLatest, fetchMine, sendVote, fetchNotes, fetchMyNotes, sendNote, reportUrl, VOTES });
 })(typeof module === 'object' && module.exports ? module.exports : (globalThis.Compat = {}));

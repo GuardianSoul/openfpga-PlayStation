@@ -11,3 +11,18 @@ npx wrangler deploy
 ```
 
 Then set `VOTES` in `docs/compat.js` to the worker's address.
+
+## Votes below Playable say what goes wrong (migration)
+
+A vote of Minor issues, Major issues or Doesn't boot must come with the kinds
+of problem, where in the game and what happens (Boots: how far and what was
+seen); the worker refuses it otherwise. Votes from before keep counting,
+described or not. The notes table gains two columns. Run the migration first, then deploy, then publish the page:
+
+```
+npx wrangler d1 execute playstation-game-list --remote --file migrations/0001_problems.sql
+npx wrangler deploy
+```
+
+`node tests/compat_serve.mjs` serves the page with this worker on an
+in-memory database to try it locally first.

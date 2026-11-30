@@ -3,6 +3,10 @@ description: A specific problem with a game. To say how a game runs, vote on the
 title: "[Problem] "
 labels: [compatibility]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Say **what** goes wrong and **where**. "Broken" or "doesn't work" alone can't be fixed and doesn't change the game's status on the [game list](https://guardiansoul.github.io/openfpga-PlayStation/compatibility.html).
   - type: input
     id: game
     attributes:
@@ -44,11 +48,37 @@ body:
       placeholder: 0.5.3
     validations:
       required: true
+  - type: dropdown
+    id: kinds
+    attributes:
+      label: What kind of problem
+      description: Tick every kind you saw.
+      multiple: true
+      options:
+        - Graphics glitches
+        - Slowdown or low frame rate
+        - Sound, music or CD audio
+        - Video (FMV)
+        - Crash or freeze
+        - Memory card saves
+        - Controls
+        - "Doesn't start (black screen)"
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: scene
+    attributes:
+      label: Where in the game
+      description: The disc, level, scene or menu where it happens, so it can be found again.
+      placeholder: "Disc 2, the Forgotten Capital"
+    validations:
+      required: true
   - type: textarea
     id: notes
     attributes:
       label: What goes wrong
-      description: Where it happens and what you see or hear; a photo helps.
-      placeholder: "Disc 2: polygons flicker in the Forgotten Capital."
+      description: What you see or hear, how often, and whether it happens every time. A photo helps.
+      placeholder: "Polygons flicker when the camera turns; it happens every time."
     validations:
       required: true

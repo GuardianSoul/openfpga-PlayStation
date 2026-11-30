@@ -9,13 +9,18 @@
 //   GET  /votes -> { "<game>|<version>": { "<status>": count } }
 //   GET  /latest -> { "<game>|<version>": <newest vote's time, ms> }
 //   GET  /mine  -> { "<game>|<version>": "<status>" }   (this address's votes)
-//   POST /vote  <- { game, version, status }             (status "" withdraws it)
-//   GET  /notes -> { "<game>|<version>": [{ status, how, place, text, at }] }   (newest first)
-//   GET  /mynotes -> { "<game>|<version>": { how, place, text } }        (this address's notes)
-//   POST /note  <- { game, version, how, place, text }   (on your own vote; all empty removes it)
+//   POST /vote  <- { game, version, status, problem }    (status "" withdraws it)
+//   GET  /notes -> { "<game>|<version>": [{ status, how, place, kinds, scene, text, at }] }   (newest first)
+//   GET  /mynotes -> { "<game>|<version>": { how, place, kinds, scene, text } }   (this address's notes)
+//   POST /note  <- { game, version, how, place, kinds, scene, text }   (on your own vote; all empty removes it)
 //
 // A note says how the game was started (HOWS), where it was played (PLACES)
-// and, in up to 280 characters, what goes wrong. Links aren't taken. To remove an unwanted note:
+// and what goes wrong: the kinds of problem (KINDS), where in the game (scene)
+// and, in up to 280 characters, what happens. Links aren't taken.
+// A vote below Playable must say what goes wrong: problem = { kinds, scene,
+// text, how, place } comes with it and is kept as its note (EXPLAINED).
+// Votes from before this rule keep counting.
+// To remove an unwanted note:
 //   npx wrangler d1 execute playstation-game-list --remote --command "DELETE FROM notes WHERE text LIKE '%...%'"
 //
 // Settings: secret SALT (any long random text).
@@ -28,6 +33,13 @@ const GAME = /^[a-z0-9]{1,100}\|(USA|Europe|Japan|Other)$/;
 const HOWS = ['json', 'cue', 'other'];   // game file (.json), the .cue itself, anything else
 const PLACES = ['handheld', 'dock', 'both'];
 const NOTE_LENGTH = 280;
+const SCENE_LENGTH = 120;
+const KINDS = ['graphics', 'slowdown', 'audio', 'crash', 'save', 'controls', 'boot', 'other'];
+// What a vote with each status must say: Boots, how far the game was played and what was seen;
+// the others below Playable also the kind of problem.
+const EXPLAINED = { 'Minor issues': ['kinds', 'scene', 'text'], 'Major issues': ['kinds', 'scene', 'text'],
+                    "Doesn't boot": ['kinds', 'scene', 'text'], 'Boots': ['scene', 'text'] };
+const MIN_TEXT = 10;
 const NOTES_SHOWN = 20;   // per game and version
 const LINK = /https?:|www\.|\b[a-z0-9-]+\.(com|net|org|io|gg|ru|cn|xyz|ly|me|co|tk|info|biz|link|click|top)\b/i;
 
@@ -83,6 +95,8 @@ async function versionList(fetchImpl) {
   return { versions: [...((await releasedVersions(fetchImpl)) || [])].filter((v) => VERSION.test(v)).sort(newestFirst) };
 }
 
+// Every vote counts, including votes below Playable from before they had to
+// say what goes wrong (2026-11-30: they are still valuable).
 async function tallies(env) {
   const { results } = await env.DB.prepare(
     'SELECT game, version, status, COUNT(*) AS n FROM votes GROUP BY game, version, status').all();
@@ -105,46 +119,76 @@ async function mine(voter, env) {
 // Everyone's notes, newest first, with the status of the vote they belong to.
 async function notes(env) {
   const { results } = await env.DB.prepare(
-    'SELECT n.game, n.version, v.status, n.how, n.place, n.text, n.at FROM notes n JOIN votes v ' +
+    'SELECT n.game, n.version, v.status, n.how, n.place, n.kinds, n.scene, n.text, n.at FROM notes n JOIN votes v ' +
     'ON v.voter = n.voter AND v.game = n.game AND v.version = n.version ORDER BY n.at DESC').all();
   const out = {};
   for (const row of results) {
     const list = (out[`${row.game}|${row.version}`] ||= []);
-    if (list.length < NOTES_SHOWN) list.push({ status: row.status, how: row.how, place: row.place, text: row.text, at: row.at });
+    if (list.length < NOTES_SHOWN) list.push({ status: row.status, how: row.how, place: row.place, kinds: kindList(row.kinds),
+                                               scene: row.scene, text: row.text, at: row.at });
   }
   return out;
 }
 
+const kindList = (text) => String(text || '').split(',').filter(Boolean);
+
+// A note's fields from a request body; error says what's wrong with them.
+function noteOf(body) {
+  const how = String(body.how ?? ''), place = String(body.place ?? '');
+  const kinds = [...new Set((Array.isArray(body.kinds) ? body.kinds : []).map(String))];
+  const scene = String(body.scene ?? '').replace(/\s+/g, ' ').trim();
+  const text = String(body.text ?? '').replace(/\s+/g, ' ').trim();
+  let error = '';
+  if (how && !HOWS.includes(how)) error = 'unknown way of starting the game';
+  else if (place && !PLACES.includes(place)) error = 'unknown place';
+  else if (kinds.some((k) => !KINDS.includes(k))) error = 'unknown kind of problem';
+  else if (text.length > NOTE_LENGTH) error = `Keep it under ${NOTE_LENGTH} characters.`;
+  else if (scene.length > SCENE_LENGTH) error = `Keep where it happens under ${SCENE_LENGTH} characters.`;
+  else if (LINK.test(text) || LINK.test(scene)) error = 'Links aren’t allowed.';
+  return { how, place, kinds, scene, text, error };
+}
+
+// What a vote with this status still has to say, or ''.
+function missing(status, n) {
+  const need = EXPLAINED[status] || [];
+  if (need.includes('kinds') && !n.kinds.length) return 'Pick what goes wrong.';
+  if (need.includes('scene') && !n.scene) return 'Say where in the game it happens.';
+  if (need.includes('text') && n.text.length < MIN_TEXT) return 'Say what you see or hear.';
+  return '';
+}
+
+async function saveNote(voter, game, version, n, now, env) {
+  await env.DB.prepare('INSERT INTO notes (voter, game, version, how, place, kinds, scene, text, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+    'ON CONFLICT (voter, game, version) DO UPDATE SET how = excluded.how, place = excluded.place, kinds = excluded.kinds, ' +
+    'scene = excluded.scene, text = excluded.text, at = excluded.at')
+    .bind(voter, game, version, n.how, n.place, n.kinds.join(','), n.scene, n.text, now).run();
+}
+
 async function myNotes(voter, env) {
-  const { results } = await env.DB.prepare('SELECT game, version, how, place, text FROM notes WHERE voter = ?').bind(voter).all();
-  return Object.fromEntries(results.map((row) => [`${row.game}|${row.version}`, { how: row.how, place: row.place, text: row.text }]));
+  const { results } = await env.DB.prepare('SELECT game, version, how, place, kinds, scene, text FROM notes WHERE voter = ?').bind(voter).all();
+  return Object.fromEntries(results.map((row) => [`${row.game}|${row.version}`,
+    { how: row.how, place: row.place, kinds: kindList(row.kinds), scene: row.scene, text: row.text }]));
 }
 
 async function note(request, voter, env) {
   let body;
   try { body = await request.json(); } catch (e) { return answer({ error: 'bad request' }, 400); }
-  const game = String(body.game || ''), version = String(body.version || ''), how = String(body.how ?? '');
-  const place = String(body.place ?? '');
-  const text = String(body.text ?? '').replace(/\s+/g, ' ').trim();
+  const game = String(body.game || ''), version = String(body.version || '');
   if (!GAME.test(game)) return answer({ error: 'unknown game' }, 400);
-  if (how && !HOWS.includes(how)) return answer({ error: 'unknown way of starting the game' }, 400);
-  if (place && !PLACES.includes(place)) return answer({ error: 'unknown place' }, 400);
-  if (text.length > NOTE_LENGTH) return answer({ error: `Keep it under ${NOTE_LENGTH} characters.` }, 400);
-  if (LINK.test(text)) return answer({ error: 'Links aren’t allowed.' }, 400);
-  const own = await env.DB.prepare('SELECT 1 AS ok FROM votes WHERE voter = ? AND game = ? AND version = ?')
+  const n = noteOf(body);
+  if (n.error) return answer({ error: n.error }, 400);
+  const own = await env.DB.prepare('SELECT status FROM votes WHERE voter = ? AND game = ? AND version = ?')
     .bind(voter, game, version).first();
   if (!own) return answer({ error: 'Vote first, then add a note.' }, 400);
+  // A vote below Playable keeps saying what goes wrong.
+  const gap = missing(own.status, n);
+  if (gap) return answer({ error: gap }, 400);
   const now = Date.now();
   const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM notes WHERE voter = ? AND at > ?')
     .bind(voter, now - 3600000).first();
   if (recent && recent.n >= HOURLY_LIMIT) return answer({ error: 'Too many notes in an hour; try again later.' }, 429);
-  if (how || place || text) {
-    await env.DB.prepare('INSERT INTO notes (voter, game, version, how, place, text, at) VALUES (?, ?, ?, ?, ?, ?, ?) ' +
-      'ON CONFLICT (voter, game, version) DO UPDATE SET how = excluded.how, place = excluded.place, text = excluded.text, at = excluded.at')
-      .bind(voter, game, version, how, place, text, now).run();
-  } else {
-    await env.DB.prepare('DELETE FROM notes WHERE voter = ? AND game = ? AND version = ?').bind(voter, game, version).run();
-  }
+  if (n.how || n.place || n.kinds.length || n.scene || n.text) await saveNote(voter, game, version, n, now, env);
+  else await env.DB.prepare('DELETE FROM notes WHERE voter = ? AND game = ? AND version = ?').bind(voter, game, version).run();
   return answer({ ok: true });
 }
 
@@ -155,6 +199,11 @@ async function vote(request, voter, env, fetchImpl) {
   if (!GAME.test(game)) return answer({ error: 'unknown game' }, 400);
   if (!(await isReleased(version, fetchImpl))) return answer({ error: `core ${version} isn't a released version` }, 400);
   if (status && !STATUSES.includes(status)) return answer({ error: 'unknown status' }, 400);
+  // Below Playable, the vote says what goes wrong, where and what happens.
+  const n = body.problem ? noteOf(body.problem) : null;
+  if (n?.error) return answer({ error: n.error }, 400);
+  const gap = status && missing(status, n || noteOf({}));
+  if (gap) return answer({ error: gap }, 400);
   const now = Date.now();
   const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM votes WHERE voter = ? AND at > ?')
     .bind(voter, now - 3600000).first();
@@ -163,6 +212,7 @@ async function vote(request, voter, env, fetchImpl) {
     await env.DB.prepare('INSERT INTO votes (voter, game, version, status, at) VALUES (?, ?, ?, ?, ?) ' +
       'ON CONFLICT (voter, game, version) DO UPDATE SET status = excluded.status, at = excluded.at')
       .bind(voter, game, version, status, now).run();
+    if (n && (n.how || n.place || n.kinds.length || n.scene || n.text)) await saveNote(voter, game, version, n, now, env);
   } else {
     await env.DB.prepare('DELETE FROM votes WHERE voter = ? AND game = ? AND version = ?').bind(voter, game, version).run();
     await env.DB.prepare('DELETE FROM notes WHERE voter = ? AND game = ? AND version = ?').bind(voter, game, version).run();

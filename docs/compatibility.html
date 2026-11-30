@@ -7,6 +7,7 @@
 <title>PlayStation Game List</title>
 <meta name="description" content="How games run on the PlayStation core for Analogue Pocket, from players' reports.">
 <link rel="stylesheet" href="site.css">
+<script>try { const t = localStorage.getItem('ps-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
 <style>
   .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
   .row input { flex: 1 1 240px; }
@@ -75,6 +76,33 @@
   .player-notes .meta { font-size: 0.78rem; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
   .player-notes .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-right: 4px; }
   .open { height: 32px; padding: 0 14px; font-size: 0.86rem; }
+  .top nav, .hero .wrap, main { max-width: 880px; }
+  .hero .lead { max-width: none; }
+  #kind { flex-grow: 1.3; }
+  .hero .kicker { font: 650 11px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.16em;
+                  color: var(--hero-muted); margin: 0 0 12px; }
+  .theme { width: 34px; height: 34px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+           background: rgb(255 255 255 / 12%); color: var(--hero-text); font-size: 1rem; margin-left: -8px; }
+  /* What goes wrong: kinds of problem, where in the game and what happens. */
+  .kind { display: inline-block; font-size: 0.72rem; font-weight: 650; line-height: 1.55; padding: 0 8px; border-radius: 999px; white-space: nowrap;
+          color: var(--k); background: color-mix(in srgb, var(--k) 12%, transparent); border: 1px solid color-mix(in srgb, var(--k) 35%, transparent); }
+  .k-graphics { --k: #8b5cf6; } .k-slowdown { --k: #d9730d; } .k-audio { --k: #0f9e8e; } .k-video { --k: #c0398a; } .k-crash { --k: #d64545; }
+  .k-save { --k: #a06a2c; } .k-controls { --k: #3b5bdb; } .k-boot { --k: #b03060; } .k-other { --k: #6b7785; }
+  .kinds { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 4px; }
+  summary .kinds { margin: 3px 0 0; }
+  .add-note .kind-picks { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+  .add-note .kind-picks label { cursor: pointer; position: relative; }
+  .add-note .kind-picks input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .add-note .kind-picks .kind { font-size: 0.82rem; padding: 3px 11px; }
+  .add-note .kind-picks input:checked + .kind { color: #fff; background: var(--k); border-color: var(--k); }
+  .add-note .kind-picks input:focus-visible + .kind { outline: 2px solid var(--link); outline-offset: 2px; }
+  .add-note input[type="text"] { width: 100%; height: 38px; margin: 0 0 10px; }
+  .add-note .need { color: var(--bad); font-weight: 600; }
+  .add-note button.plain { background: transparent; color: var(--muted); }
+  .where-line { margin: 0 0 2px; font-weight: 600; }
+  .where-line span { font: 650 10.5px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+                     letter-spacing: 0.1em; color: var(--accent); margin-right: 6px; }
+  .reports li.vague { opacity: 0.75; }
   .levels li { display: grid; grid-template-columns: 8.5rem 1fr; gap: 12px; align-items: baseline; padding: 6px 0; }
   #summary { margin: 4px 0 10px; }
   .levels .badge { justify-self: start; }
@@ -109,8 +137,10 @@
   <a class="brand" href="https://github.com/GuardianSoul/openfpga-PlayStation">PlayStation core</a>
   <a class="tab" href="compatibility.html" aria-current="page">Game list</a>
   <a class="tab" href="./">SD card helper</a>
+  <button id="theme" class="theme" type="button" aria-label="Light or dark" title="Light or dark">◐</button>
 </nav></header>
 <header class="hero"><div class="wrap">
+  <p class="kicker">PLAYSTATION · ANALOGUE POCKET</p>
   <h1>PlayStation game list</h1>
   <p class="lead">How games run on the PlayStation core for Analogue Pocket, voted by players.</p>
   <div id="stats" class="stats" aria-hidden="true"></div>
@@ -119,7 +149,7 @@
 
   <section class="panel">
     <h2>Games</h2>
-    <p class="muted" id="find-note">Vote how your games run. Missing a game? Search for it to add it. Only vote for games started from a game file (.json) made as in the
+    <p class="muted" id="find-note">Vote how your games run; below Playable, say what goes wrong and where. Missing a game? Search for it to add it. Only vote for games started from a game file (.json) made as in the
       <a href="https://github.com/GuardianSoul/openfpga-PlayStation#setup">Setup</a>.</p>
     <div class="toolbar">
       <div class="row search">
@@ -128,6 +158,7 @@
       <div class="row">
         <select id="core" aria-label="Core version"><option value="">Any core</option></select>
         <select id="status" aria-label="Status"><option value="">Any status</option></select>
+        <select id="kind" aria-label="Problem"><option value="">Any problem</option></select>
         <select id="region" aria-label="Region">
           <option value="">Any region</option><option>USA</option><option>Europe</option><option>Japan</option><option>Other</option>
         </select>
@@ -153,6 +184,8 @@
       <li><span class="badge s-boots">Boots</span> Reaches the title or the first scenes; not played further</li>
       <li><span class="badge s-none">Doesn't boot</span> Black screen or hang before the title</li>
     </ul>
+    <p class="muted" style="margin-top:12px">A vote or report below Playable says what goes wrong (graphics, slowdown, sound,
+      video, crash, saves, controls…), where in the game it happens and what you see or hear.</p>
   </section>
 
   <footer class="muted">Part of the PlayStation core for Analogue Pocket:
@@ -161,7 +194,7 @@
     <a href="https://github.com/libretro/libretro-database">libretro-database</a>
     (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>), which builds on redump.org.</footer>
 </main>
-<script src="compat.js?v=3"></script>
+<script src="compat.js?v=4"></script>
 <script>
 (function () {
   'use strict';
@@ -178,10 +211,23 @@
   const ownNote = new Map();   // the note this visitor just saved, shown in the list until a reload   // a note being typed, kept while the list redraws
   const HOWS = [['json', 'Game file (.json)'], ['cue', 'The .cue file'], ['other', 'Something else']];
   const PLACES = [['handheld', 'Handheld'], ['dock', 'Dock'], ['both', 'Both']];
-  const ISSUES = ['Minor issues', 'Major issues', 'Boots', "Doesn't boot"];
+  const PLACEHOLDERS = { where: 'For example: disc 2, the Forgotten Capital', far: 'For example: the title screen and the first town',
+                         what: 'For example: polygons flicker when the camera turns; the music stops after the first battle' };
+  const pending = new Map();   // game key → a status below Playable picked but not sent until it says what goes wrong
 
   const version = () => data.versions?.[0] || '';   // votes count for the latest release
+
+  // Light, dark or the system's choice, remembered on this browser only (applied early in <head>).
+  const themes = ['', 'light', 'dark'];
+  $('theme').addEventListener('click', () => {
+    const next = themes[(themes.indexOf(document.documentElement.dataset.theme || '') + 1) % themes.length];
+    if (next) document.documentElement.dataset.theme = next; else delete document.documentElement.dataset.theme;
+    try { localStorage.setItem('ps-theme', next); } catch (e) {}
+  });
   for (const s of Compat.STATUSES) $('status').append(new Option(s, s));
+  for (const [k, , short] of Compat.KINDS) $('kind').append(new Option(short, k));
+  const kindTags = (kinds) => (kinds || []).length ? `<span class="kinds">${kinds.map((k) =>
+    `<span class="kind k-${escape(k)}">${escape(Compat.kindLabel(k))}</span>`).join('')}</span>` : '';
   if (!voting) $('find-note').textContent = 'How games run on the latest core.';
 
   const escape = (text) => { const span = document.createElement('span'); span.textContent = text; return span.innerHTML; };
@@ -247,25 +293,37 @@
     }
     const v = version();
     if (!data.versions?.length) return '<p class="muted">Voting is unavailable right now; try again later.</p>';
-    const counts = votes[`${e.key}|${v}`] || {}, chosen = mine[`${e.key}|${v}`];
-    const note = notes.get(e.key) || (chosen ? 'Your vote is in. Tap it again to take it back.' : 'Tap how it runs for you.');
+    const counts = votes[`${e.key}|${v}`] || {}, chosen = mine[`${e.key}|${v}`], picked = pending.get(e.key);
+    const shown = picked || chosen;
+    const note = notes.get(e.key) || (picked ? 'Say what goes wrong to send your vote.'
+      : chosen ? 'Your vote is in. Tap it again to take it back.' : 'Tap how it runs for you.');
     return `<p class="vote-title">How does it run on the latest core (${escape(v)})?</p>` +
       `<div class="chips">` + Compat.STATUSES.map((s) => `<button class="chip ${CLASSES[s]}" data-key="${escape(e.key)}" ` +
-        `data-status="${escape(s)}" aria-pressed="${chosen === s}"><span>${escape(s)}${counts[s] ? ' · ' + counts[s] : ''}</span></button>`).join('') +
-      `</div><p class="muted vote-note">${note}</p>` + (chosen ? noteForm(e, v, chosen) : '') + playerNotesBlock(e);
+        `data-status="${escape(s)}" aria-pressed="${shown === s}"><span>${escape(s)}${counts[s] ? ' · ' + counts[s] : ''}</span></button>`).join('') +
+      `</div><p class="muted vote-note">${note}</p>` + (shown ? noteForm(e, v, shown, Boolean(picked)) : '') + playerNotesBlock(e);
   }
 
-  // After voting: how the game was started and, for a game with problems, what goes wrong.
-  function noteForm(e, v, chosen) {
+  // With a vote: how the game was started and where it was played. Below
+  // Playable the vote must also say what goes wrong, where and what happens;
+  // sending: the vote waits on this form and goes out with it.
+  function noteForm(e, v, chosen, sending) {
     const k = `${e.key}|${v}`, own = myNotes[k] || {}, draft = drafts.get(k) || own;
     const radios = (list, name, picked) => list.map(([value, label]) => `<label><input type="radio" name="${name}-${escape(k)}" ` +
       `data-field="${name}" value="${value}"${picked === value ? ' checked' : ''}>${escape(label)}</label>`).join('');
-    const issue = ISSUES.includes(chosen);
-    return `<form class="add-note" data-key="${escape(e.key)}"><p>How did you start it?</p><div class="hows">${radios(HOWS, 'how', draft.how)}</div>` +
+    const need = Compat.EXPLAINED[chosen] || [];
+    const kinds = need.includes('kinds') ? `<p>What goes wrong? <span class="muted">Pick all that apply.</span></p><div class="kind-picks">` +
+      Compat.KINDS.map(([id, , short]) => `<label><input type="checkbox" data-field="kinds" value="${id}"` +
+        `${(draft.kinds || []).includes(id) ? ' checked' : ''}><span class="kind k-${id}">${escape(short)}</span></label>`).join('') + '</div>' : '';
+    const problem = need.length ? kinds +
+      `<p>${chosen === 'Boots' ? 'How far did you get?' : 'Where in the game?'}</p><input type="text" name="scene" maxlength="120" ` +
+      `placeholder="${escape(chosen === 'Boots' ? PLACEHOLDERS.far : PLACEHOLDERS.where)}" value="${escape(draft.scene || '')}">` +
+      `<p>What do you see or hear?</p><textarea name="text" maxlength="280" placeholder="${escape(PLACEHOLDERS.what)}">` +
+      `${escape(draft.text || '')}</textarea>` : '';
+    const label = sending ? 'Send vote' : own.how || own.place || own.text || own.scene ? 'Update note' : 'Add note';
+    return `<form class="add-note" data-key="${escape(e.key)}" data-status="${escape(chosen)}"${sending ? ' data-sending="1"' : ''}>` + problem +
+      (HOWS.length ? `<p>How did you start it?</p><div class="hows">${radios(HOWS, 'how', draft.how)}</div>` : '') +
       `<p>Where did you play?</p><div class="hows">${radios(PLACES, 'place', draft.place)}</div>` +
-      (issue ? `<p>What goes wrong?</p><textarea name="text" maxlength="280" placeholder="For example: the music stops in the second ` +
-        `stage, or the screen goes black after the intro">${escape(draft.text || '')}</textarea>` : '') +
-      `<div class="row"><button type="submit">${own.how || own.place || own.text ? 'Update note' : 'Add note'}</button>` +
+      `<div class="row"><button type="submit">${label}</button>${sending ? '<button type="button" class="plain cancel">Cancel</button>' : ''}` +
       `<span class="muted note-state">${notes.get(`note|${k}`) || ''}</span></div></form>`;
   }
 
@@ -279,37 +337,55 @@
     const facts = [...HOWS, ...PLACES].map(([value]) => [value, all.filter((n) => n.how === value || n.place === value).length])
       .filter(([, n]) => n).map(([value, n]) => `<span class="fact">${escape(short[value])} <b>${n}</b></span>`).join('');
     const day = (at) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-    const items = all.filter((n) => n.text).slice(0, 10).map((n) => {
+    const items = all.filter((n) => n.text || n.scene).slice(0, 10).map((n) => {
       const meta = [`<span class="dot ${CLASSES[n.status] || 's-unknown'}"></span>${escape(n.status)}`,
         ...[n.how, n.place].filter(Boolean).map((x) => escape(short[x])),
         ...(n.version !== version() ? [`core ${escape(n.version)}`] : []), day(n.at)].join(' · ');
-      return `<li><p>${escape(n.text)}</p><div class="meta">${meta}</div></li>`;
+      return `<li>${kindTags(n.kinds)}${n.scene ? `<p class="where-line"><span>WHERE</span>${escape(n.scene)}</p>` : ''}` +
+        `${n.text ? `<p>${escape(n.text)}</p>` : ''}<div class="meta">${meta}</div></li>`;
     }).join('');
-    return `<div class="player-notes"><p class="pn-title">How players ran it</p>` +
+    return `<div class="player-notes"><p class="pn-title">What players report</p>` +
       (facts ? `<div class="facts">${facts}</div>` : '') + (items ? `<ul class="plain">${items}</ul>` : '') + '</div>';
   }
 
-  async function saveNote(form) {
-    const key = form.dataset.key, v = version(), k = `${key}|${v}`;
+  // The note form's fields.
+  function readForm(form) {
     const pick = (name) => form.querySelector(`input[data-field="${name}"]:checked`)?.value || '';
-    const how = pick('how'), place = pick('place'), text = (form.elements.text?.value || '').trim();
+    return { how: pick('how'), place: pick('place'),
+             kinds: [...form.querySelectorAll('input[data-field="kinds"]:checked')].map((i) => i.value),
+             scene: (form.elements.scene?.value || '').trim(), text: (form.elements.text?.value || '').trim() };
+  }
+
+  async function saveNote(form) {
+    const key = form.dataset.key, v = version(), k = `${key}|${v}`, note = readForm(form);
+    const gap = Compat.missing(form.dataset.status, note);
+    if (gap) {
+      drafts.set(k, note);
+      notes.set(`note|${k}`, `<span class="need">${escape(gap)}</span>`);
+      return showList();
+    }
+    if (form.dataset.sending) return castVote(key, form.dataset.status, note);
     const button = form.querySelector('button');
     button.disabled = true;
     try {
-      await Compat.sendNote(key, v, how, place, text);
-      const said = how || place || text;
-      if (said) myNotes[k] = { how, place, text }; else delete myNotes[k];
-      const list = (playerNotes[k] || []).filter((n) => n !== ownNote.get(k));
-      const status = mine[k];
-      const entry = { status, how, place, text: text.replace(/\s+/g, ' '), at: Date.now() };
-      if (said) { list.unshift(entry); ownNote.set(k, entry); } else ownNote.delete(k);
-      playerNotes[k] = list;
-      drafts.delete(k);
-      notes.set(`note|${k}`, said ? 'Thanks, your note is saved.' : 'Your note is removed.');
+      await Compat.sendNote(key, v, note);
+      remember(k, mine[k], note);
+      notes.set(`note|${k}`, Object.values(note).some((x) => x.length) ? 'Thanks, your note is saved.' : 'Your note is removed.');
     } catch (error) {
       notes.set(`note|${k}`, `<span class="warn">Your note wasn’t saved: ${escape(error.message.replace(/\.$/, ''))}.</span>`);
     }
     showList();
+  }
+
+  // Shows this visitor's note in the list at once, until a reload.
+  function remember(k, status, note) {
+    const said = Object.values(note).some((x) => x.length);
+    if (said) myNotes[k] = note; else delete myNotes[k];
+    const list = (playerNotes[k] || []).filter((n) => n !== ownNote.get(k));
+    const entry = { status, ...note, text: note.text.replace(/\s+/g, ' '), at: Date.now() };
+    if (said) { list.unshift(entry); ownNote.set(k, entry); } else ownNote.delete(k);
+    playerNotes[k] = list;
+    drafts.delete(k);
   }
 
   // "Report a problem" links, one per release so the issue gets the right serial.
@@ -324,7 +400,11 @@
 
   function showList() {
     const words = $('filter').value.toLowerCase().split(/\s+/).filter(Boolean), status = $('status').value;
-    const region = $('region').value, sort = $('sort').value, core = $('core').value;
+    const region = $('region').value, sort = $('sort').value, core = $('core').value, kind = $('kind').value;
+    // What goes wrong in a game: the kinds its reports and players' notes name on the version its status comes from.
+    const kindsOf = (e) => [...new Set([...(e.kinds || []), ...(playerNotes[`${e.key}|${e.version}`] || [])
+      .filter((n) => n.status !== 'Playable').flatMap((n) => n.kinds || [])])]
+      .sort((a, b) => Compat.KINDS.findIndex((x) => x[0] === a) - Compat.KINDS.findIndex((x) => x[0] === b));
     const rank = (e) => (e.status ? Compat.STATUSES.indexOf(e.status) : Compat.STATUSES.length);
     const count = (e) => Object.values(votes[`${e.key}|${e.version}`] || {}).reduce((a, b) => a + b, 0);
     const voted = (e) => Object.values(votes[`${e.key}|${core}`] || {}).some((n) => n > 0);
@@ -335,7 +415,7 @@
                     votes: (a, b) => count(b) - count(a),
                     recent: (a, b) => newest(b) - newest(a) }[sort];
     // With a core version picked, only games with votes on that version.
-    const shown = entries.filter((e) => opened.has(e.key) || ((!core || voted(e)) && (!status || e.status === status) && (!region || e.region === region) &&
+    const shown = entries.filter((e) => opened.has(e.key) || ((!core || voted(e)) && (!status || e.status === status) && (!region || e.region === region) && (!kind || kindsOf(e).includes(kind)) &&
       words.every((w) => (e.name + ' ' + e.serials.join(' ') + ' ' + e.region).toLowerCase().includes(w))))
       .sort((a, b) => (order ? order(a, b) : 0) || a.sortName.localeCompare(b.sortName) || a.region.localeCompare(b.region));
     $('list').innerHTML = shown.map((e) => {
@@ -345,15 +425,17 @@
         const where = r.url ? `<a href="${escape(r.url)}" target="_blank" rel="noopener">#${r.number}</a>` : escape(r.earlier);
         const notes = r.url ? r.notes : '';
         const text = notes.length > 400 ? notes.slice(0, 400) + '…' : notes;
-        return `<li>${r.resolved ? '<span class="badge s-playable">Resolved</span>' : badge(r.status)} <span class="muted">${where}${r.version ? ' · core ' + escape(r.version) : ''}` +
+        const said = r.vague ? '<p class="muted">This report doesn’t say what goes wrong and where, so it doesn’t count.</p>'
+          : kindTags(r.kinds) + (r.scene ? `<p class="where-line"><span>WHERE</span>${escape(r.scene)}</p>` : '');
+        return `<li${r.vague ? ' class="vague"' : ''}>${r.resolved ? '<span class="badge s-playable">Resolved</span>' : badge(r.status)} <span class="muted">${where}${r.version ? ' · core ' + escape(r.version) : ''}` +
           `${r.date ? ' · ' + escape(r.date) : ''}${r.serial ? ' · <span class="serial">' + escape(r.serial) + '</span>' : ''}</span>` +
-          (text ? `<p class="notes">${escape(text)}</p>` : '') + '</li>';
+          said + (text ? `<p class="notes">${escape(text)}</p>` : '') + '</li>';
       }).join('');
       const total = Object.values(votes[`${e.key}|${e.version}`] || {}).reduce((a, b) => a + b, 0);
       return `<details id="${id(e.key || e.name)}" data-key="${escape(e.key)}"${opened.has(e.key) ? ' open' : ''}>` +
         `<summary><span class="name">${escape(e.name)} <span class="muted">${escape(e.region)}` +
         `${e.version && e.version !== version() && !core ? (e.region ? ' · ' : '') + 'on core ' + escape(e.version) : ''}${total ? ' · ' + total + (total === 1 ? ' vote' : ' votes') : ''}` +
-        `</span></span>${badge(e.status)}</summary>` + voteBlock(e) +
+        `</span>${kindTags(kindsOf(e))}</span>${badge(e.status)}</summary>` + voteBlock(e) +
         (reports ? `<ul class="reports plain">${reports}</ul>` : '') + problemLinks(e) + '</details>';
     }).join('');
     const rated = core ? entries.filter(voted) : entries;
@@ -372,20 +454,35 @@
     showMatches();
   }
 
-  async function castVote(button) {
-    const key = button.dataset.key, v = version(), k = `${key}|${v}`;
-    const status = mine[k] === button.dataset.status ? '' : button.dataset.status;   // a second tap withdraws
-    for (const chip of button.parentNode.querySelectorAll('.chip')) chip.disabled = true;
+  // A tap on a status. Below Playable the vote waits until the form says what goes wrong.
+  function tapStatus(button) {
+    const key = button.dataset.key, k = `${key}|${version()}`, status = button.dataset.status;
+    if (pending.get(key) === status) { pending.delete(key); notes.delete(key); return showList(); }
+    if (mine[k] === status) return castVote(key, '');   // a second tap withdraws
+    if (Compat.EXPLAINED[status]) {
+      pending.set(key, status);
+      notes.delete(key);
+      return showList();
+    }
+    pending.delete(key);
+    castVote(key, status);
+  }
+
+  async function castVote(key, status, problem) {
+    const v = version(), k = `${key}|${v}`;
+    for (const chip of document.querySelectorAll(`.chip[data-key="${CSS.escape(key)}"]`)) chip.disabled = true;
     try {
-      await Compat.sendVote(key, v, status);
+      await Compat.sendVote(key, v, status, problem);
       const counts = (votes[k] = { ...(votes[k] || {}) });
       if (mine[k]) counts[mine[k]] = Math.max(0, (counts[mine[k]] || 1) - 1);
       if (status) counts[status] = (counts[status] || 0) + 1;
       mine[k] = status;
+      pending.delete(key);
       if (status) latest[k] = Date.now();
       // A note goes with its vote: it follows a new status and leaves with a withdrawn vote.
       const said = ownNote.get(k);
       if (status && said) said.status = status;
+      if (problem) remember(k, status, problem);
       if (!status) {
         delete myNotes[k];
         if (said) playerNotes[k] = (playerNotes[k] || []).filter((n) => n !== said);
@@ -394,7 +491,8 @@
       notes.set(key, status ? 'Thanks, your vote is in. Tap it again to take it back.' : 'Your vote is taken back.');
       rebuild();
     } catch (error) {
-      notes.set(key, `<span class="warn">Your vote wasn’t saved: ${escape(error.message.replace(/\.$/, ''))}.</span>`);
+      const message = `<span class="warn">Your vote wasn’t saved: ${escape(error.message.replace(/\.$/, ''))}.</span>`;
+      notes.set(problem ? `note|${k}` : key, message);
       showList();
     }
   }
@@ -412,7 +510,11 @@
   });
   $('list').addEventListener('click', (event) => {
     const chip = event.target.closest('button.chip'), pick = event.target.closest('button.open');
-    if (chip) castVote(chip);
+    if (chip) tapStatus(chip);
+    if (event.target.closest('button.cancel')) {
+      const key = event.target.closest('form').dataset.key;
+      pending.delete(key); drafts.delete(`${key}|${version()}`); showList();
+    }
     if (pick) openGame(pick.dataset.key);
   });
   $('list').addEventListener('submit', (event) => {
@@ -425,8 +527,7 @@
   $('list').addEventListener('input', (event) => {
     const form = event.target.closest('form.add-note');
     if (!form) return;
-    const pick = (name) => form.querySelector(`input[data-field="${name}"]:checked`)?.value || '';
-    drafts.set(`${form.dataset.key}|${version()}`, { how: pick('how'), place: pick('place'), text: form.elements.text?.value || '' });
+    drafts.set(`${form.dataset.key}|${version()}`, readForm(form));
   });
   $('list').addEventListener('toggle', (event) => {
     const key = event.target.dataset?.key;
@@ -436,6 +537,7 @@
   $('status').addEventListener('change', showList);
   $('region').addEventListener('change', showList);
   $('sort').addEventListener('change', showList);
+  $('kind').addEventListener('change', showList);
   $('core').addEventListener('change', rebuild);
 
 

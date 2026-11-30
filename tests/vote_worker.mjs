@@ -41,9 +41,15 @@ async function call(method, route, ip, body) {
 const tekken = 'tekken3|USA';
 const out = {};
 out.first = await call('POST', '/vote', '1.1.1.1', { game: tekken, version: '0.5.3', status: 'Playable' });
-await call('POST', '/vote', '1.1.1.1', { game: tekken, version: '0.5.3', status: 'Minor issues' });   // replaces
+// Below Playable a vote must say what goes wrong, where and what happens.
+out.problemMissing = await call('POST', '/vote', '1.1.1.1', { game: tekken, version: '0.5.3', status: 'Minor issues' });
+out.problemNoWhere = await call('POST', '/vote', '1.1.1.1', { game: tekken, version: '0.5.3', status: 'Minor issues',
+  problem: { kinds: ['audio'], scene: '', text: 'Music stops in stage 2' } });
+out.problemBadKind = await call('POST', '/vote', '1.1.1.1', { game: tekken, version: '0.5.3', status: 'Minor issues',
+  problem: { kinds: ['broken'], scene: 'Stage 2', text: 'Music stops in stage 2' } });
+out.replaced = await call('POST', '/vote', '1.1.1.1', { game: tekken, version: '0.5.3', status: 'Minor issues', problem: { kinds: ['audio'], scene: 'Stage 2', text: 'Music stops in stage 2', how: 'json', place: 'dock' } });   // replaces
 await call('POST', '/vote', '2.2.2.2', { game: tekken, version: '0.5.3', status: 'Playable' });
-await call('POST', '/vote', '3.3.3.3', { game: tekken, version: '0.5.2', status: 'Boots' });
+await call('POST', '/vote', '3.3.3.3', { game: tekken, version: '0.5.2', status: 'Boots', problem: { scene: 'Title', text: 'Reached the title only' } });
 await call('POST', '/vote', '3.3.3.3', { game: tekken, version: '0.5.2', status: '' });              // withdraws
 out.badVersion = await call('POST', '/vote', '4.4.4.4', { game: tekken, version: '9.9', status: 'Playable' });
 out.unreleased = await call('POST', '/vote', '4.4.4.4', { game: tekken, version: '0.6.0', status: 'Playable' });
@@ -58,7 +64,10 @@ out.badGame = await call('POST', '/vote', '4.4.4.4', { game: '<b>x</b>|USA', ver
 out.badStatus = await call('POST', '/vote', '4.4.4.4', { game: tekken, version: '0.5.3', status: 'Great' });
 out.votes = await call('GET', '/votes', '9.9.9.9');
 // Notes: how the game was started and what goes wrong, only on your own vote.
-out.note = await call('POST', '/note', '1.1.1.1', { game: tekken, version: '0.5.3', how: 'json', place: 'dock', text: '  Music  stops\nin stage 2 ' });
+out.note = await call('POST', '/note', '1.1.1.1', { game: tekken, version: '0.5.3', how: 'json', place: 'dock', kinds: ['audio'],
+  scene: ' Stage 2 ', text: '  Music  stops\nin stage 2 ' });
+// A vote below Playable can't drop what goes wrong from its note.
+out.noteDrops = await call('POST', '/note', '1.1.1.1', { game: tekken, version: '0.5.3', how: 'json', text: '' });
 out.noteLink = await call('POST', '/note', '1.1.1.1', { game: tekken, version: '0.5.3', how: 'json', text: 'see www.example.com' });
 out.noteLong = await call('POST', '/note', '1.1.1.1', { game: tekken, version: '0.5.3', how: 'json', text: 'x'.repeat(281) });
 out.noteHow = await call('POST', '/note', '1.1.1.1', { game: tekken, version: '0.5.3', how: 'cdrom', text: '' });
@@ -86,7 +95,7 @@ globalThis.caches = { default: {
   match: async (r) => saved.get(r.url)?.clone(), put: async (r, res) => { saved.set(r.url, res); },
   delete: async (r) => saved.delete(r.url) } };
 await call('GET', '/votes', '9.9.9.9');
-await call('POST', '/vote', '7.7.7.7', { game: tekken, version: '0.5.3', status: 'Boots' });
+await call('POST', '/vote', '7.7.7.7', { game: tekken, version: '0.5.3', status: 'Boots', problem: { scene: 'Title', text: 'Reached the title only' } });
 out.afterVote = (await call('GET', '/votes', '9.9.9.9')).body[`${tekken}|0.5.3`];
 delete globalThis.caches;
 // A worker that has never reached GitHub still takes plain version numbers.
@@ -96,5 +105,13 @@ const down = (version) => fresh.fetch(new Request('https://votes.example/vote', 
   headers: { 'CF-Connecting-IP': '6.6.6.6' }, body: JSON.stringify({ game: tekken, version, status: 'Playable' }) }), env, ctx, releases);
 out.downPlain = (await down('0.5.3')).status;
 out.downJunk = (await down('latest')).status;
+// Votes from before the rule: below Playable they still count, described or not.
+for (const [voter, status, text] of [['a'.repeat(64), 'Major issues', ''], ['b'.repeat(64), 'Major issues', 'Crashes after the intro'],
+                                     ['c'.repeat(64), "Doesn't boot", 'bad']]) {
+  sqlite.prepare('INSERT INTO votes VALUES (?, ?, ?, ?, ?)').run(voter, 'crash|USA', '0.5.3', status, 1);
+  if (text) sqlite.prepare("INSERT INTO notes (voter, game, version, how, place, text, at) VALUES (?, ?, ?, 'json', '', ?, 1)")
+    .run(voter, 'crash|USA', '0.5.3', text);
+}
+out.oldVotes = (await call('GET', '/votes', '9.9.9.9')).body['crash|USA|0.5.3'];
 out.voters = sqlite.prepare('SELECT DISTINCT voter FROM votes').all().map((r) => r.voter);
 console.log(JSON.stringify(out));

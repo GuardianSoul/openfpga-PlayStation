@@ -18,5 +18,5 @@ const [issues, seeds, tsv] = process.argv.slice(2).filter((a) => !a.startsWith('
 const games = tsv ? Compat.loadGames(fs.readFileSync(tsv, 'utf8')) : null;
 const entries = Compat.build(JSON.parse(fs.readFileSync(issues, 'utf8')), JSON.parse(fs.readFileSync(seeds, 'utf8')), games, released, votes, core);
 const search = games ? Compat.search(games, 'final fant 7', 'USA', 3).map((g) => g.name) : [];
-console.log(JSON.stringify({ entries: entries.map(({ name, region, serials, status, version, tally, reports }) =>
-  ({ name, region, serials, status, version, tally, numbers: reports.map((r) => r.number || null) })), search }));
+console.log(JSON.stringify({ entries: entries.map(({ name, region, serials, status, version, tally, kinds, reports }) =>
+  ({ name, region, serials, status, version, tally, kinds, numbers: reports.map((r) => r.number || null) })), search }));

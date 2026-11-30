@@ -24,11 +24,12 @@ SLUS-00402\tTekken 3 (USA)
 
 def form(**fields):
     labels = {'game': 'Game', 'serial': 'Disc serial', 'region': 'Region', 'status': 'Status',
-              'version': 'Core version', 'notes': 'Notes'}
+              'version': 'Core version', 'notes': 'Notes', 'kinds': 'What kind of problem', 'scene': 'Where in the game'}
     return '\n\n'.join(f'### {labels[k]}\n\n{v or "_No response_"}' for k, v in fields.items())
 
 
 def issue(number, labels=(), state_reason=None, user=None, **fields):
+    fields.setdefault('notes', 'The music stops in stage 2.')   # problem reports say what goes wrong
     return {'number': number, 'user': {'login': user or f'tester{number}'}, 'title': f'[Compatibility] {fields["game"]}', 'body': form(**fields),
             'created_at': f'2026-10-{number:02d}T00:00:00Z', 'html_url': f'https://example.invalid/{number}',
             'labels': [{'name': name} for name in ('compatibility', *labels)], 'state_reason': state_reason}
@@ -217,6 +218,32 @@ Compat.fetchVersions(fake).then((v) => console.log(JSON.stringify(v)), (e) => co
         # The vote service's list wins, so the page offers what the service accepts.
         self.assertEqual(self.fetch_versions([release('v0.5.4')], [], {'versions': ['0.5.5', '0.5.6']}), ['0.5.6', '0.5.5'])
         self.assertEqual(self.fetch_versions([release('v0.5.4')], [], {'versions': []}), ['0.5.4'])
+
+    def test_problem_reports_say_what_and_where(self):
+        said = issue(1, game='Tekken 3', serial='SLUS-00402', region='USA', status='Minor issues', version='0.5.3',
+                     kinds='Graphics glitches, Sound, music or CD audio', scene='Stage 2', notes='Music stops in stage 2.')
+        bare = issue(2, game='Tekken 3', serial='', region='USA', status="Doesn't boot", version='0.5.3',
+                     kinds='', scene='', notes='broken')
+        nowhere = issue(3, game='Tekken 3', serial='', region='USA', status='Major issues', version='0.5.3',
+                        kinds='Crash or freeze', scene='', notes='It crashes all the time.')
+        old = issue(4, game='Tekken 3', serial='', region='USA', status='Major issues', version='0.5.3',
+                    notes='Crashes after the first fight.')   # before the form asked for kind and place
+        oldbare = issue(5, game='Tekken 3', serial='', region='USA', status='Major issues', version='0.5.3', notes='')
+        entries, _ = self.run_page([said, bare, nowhere, old, oldbare], [])
+        tekken = entries[('Tekken 3', 'USA')]
+        # New reports #2 and #3 don't say what or where, so they don't count; reports from before the form asked (#4, #5) do.
+        self.assertEqual(tekken['tally'], {'Minor issues': 1, 'Major issues': 2})
+        self.assertEqual(tekken['kinds'], ['graphics', 'audio'])
+
+    def test_form_matches_the_page(self):
+        import re
+        text = next(p for p in (ROOT/'.github/ISSUE_TEMPLATE/compatibility.yml', ROOT/'release/.github/ISSUE_TEMPLATE/compatibility.yml') if p.exists()).read_text()
+        for field in ('kinds', 'scene', 'notes', 'version', 'status'):
+            self.assertIn('required: true', text.split(f'id: {field}\n', 1)[1].split('- type:', 1)[0], field)
+        known = json.loads(subprocess.run([NODE, '-e', 'console.log(JSON.stringify(require(process.argv[1]).KINDS.map((k) => k[1])))',
+                                           str(DOCS/'compat.js')], check=True, capture_output=True, text=True).stdout)
+        offered = re.findall(r'^\s+- "?([^"\n]+)"?$', text.split('id: kinds', 1)[1].split('validations', 1)[0], re.M)
+        self.assertEqual(offered, known)
 
 if __name__ == '__main__':
     unittest.main()
