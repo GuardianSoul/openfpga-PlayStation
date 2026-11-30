@@ -15,7 +15,7 @@ The path, with line numbers in `core_top.sv`:
 1. **The GunCon is detected** (lines 2051-2052): when the SIO reads a pad on a SNAC port and the pad answers
    with ID `0x63` (GunCon), `gunconPort1` / `gunconPort2` is set. Any game that polls the pad does this; a
    light-gun game is not needed. A different pad ID on that port clears the flag again.
-2. **The SNAC port must be on** (lines 1467, 1477 and 1889): the "Analogizer SNAC" setting (bridge address
+2. **The SNAC port must be on** (lines 1467, 1477 and 1889): the "Analogizer: Controllers" setting (bridge address
    `0x5000007C`, bits 1:0 = port 1 / port 2) enables the SNAC block. With SNAC off for a port, nothing on it is
    read, so no GunCon is detected and SO stays idle.
 3. **CSYNC is generated** (lines 1900-1903): while a GunCon is detected, `user_out[6]` is the active-low
@@ -29,10 +29,11 @@ The path, with line numbers in `core_top.sv`:
 
 ### What to check with a scope or logic analyser
 
-- A 0.6.2 test build. 0.6.1 never drives SO.
-- "Analogizer SNAC" set to the port the GunCon is plugged into.
+- A 0.6.2 test build (PSX062AnalogizerFullTest-v4 or later). 0.6.1 never drives SO.
+- "Analogizer: Controllers" set to the port the GunCon is plugged into.
 - A GunCon on that SNAC port, with a game running that reads the controller. A normal pad or no pad leaves SO
   idle.
+- The link port SO pin is pin 2.
 - A pull-up on SO, or a probe setting that shows a line pulled low.
 - Expect short low pulses at the line rate (15.6-15.7 kHz). During vertical sync they invert: the line stays
   low with short high pulses.
