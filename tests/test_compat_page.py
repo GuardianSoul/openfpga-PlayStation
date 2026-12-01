@@ -37,7 +37,7 @@ def issue(number, labels=(), state_reason=None, user=None, **fields):
 
 @unittest.skipUnless(NODE, 'needs node')
 class CompatPage(unittest.TestCase):
-    def run_page(self, issues, seeds, games=GAMES, released=None, votes=None, core=None):
+    def run_page(self, issues, seeds, games=GAMES, released=None, votes=None, core=None, latest=None):
         with TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp/'issues.json').write_text(json.dumps(issues))
@@ -46,6 +46,9 @@ class CompatPage(unittest.TestCase):
             if votes is not None:
                 (tmp/'votes.json').write_text(json.dumps(votes))
                 args.append('--votes=' + str(tmp/'votes.json'))
+            if latest is not None:
+                (tmp/'latest.json').write_text(json.dumps(latest))
+                args.append('--latest=' + str(tmp/'latest.json'))
             if released is not None:
                 (tmp/'released.json').write_text(json.dumps(released))
                 args.append('--released=' + str(tmp/'released.json'))
@@ -73,7 +76,7 @@ class CompatPage(unittest.TestCase):
         ])
         ff7 = entries[('Final Fantasy VII', 'USA')]
         self.assertEqual(ff7['numbers'], [2, 1, None])   # disc 2's serial and the "7" spelling join it
-        self.assertEqual(ff7['status'], 'Minor issues')    # worst on the newest version
+        self.assertEqual(ff7['status'], 'Playable')        # a tie on the newest version goes to the newer report (#2)
         self.assertEqual(ff7['serials'], ['SCUS-94163', 'SCUS-94164'])
         # The serial decides the region over the dropdown.
         self.assertEqual(entries[('Final Fantasy VII', 'Europe')]['numbers'], [3])
@@ -111,6 +114,18 @@ class CompatPage(unittest.TestCase):
         tekken = entries[('Tekken 3', 'USA')]
         self.assertNotIn(2, tekken['numbers'])
         self.assertEqual(tekken['status'], 'Minor issues')   # 1 + 2 votes against 2
+
+    def test_newest_version_decides_and_a_tie_goes_to_the_newest_vote(self):
+        # A report on the newest version ties with a newer vote; older versions' votes don't hold the status back.
+        reports = [issue(1, game='Tekken 3', serial='SLUS-00402', region='USA', status='Minor issues', version='0.6.1',
+                         kinds='Graphics glitches', scene='Stage select', notes='A line flickers over the stage picture.')]
+        votes = {'tekken3|USA|0.6.1': {'Playable': 1}, 'tekken3|USA|0.6.0': {'Major issues': 4}}
+        released = ['0.6.1', '0.6.0']
+        tekken = lambda latest: self.run_page(reports, [], released=released, votes=votes, latest=latest)[0][('Tekken 3', 'USA')]
+        newer = tekken({'tekken3|USA|0.6.1': 1796130859677})
+        self.assertEqual((newer['status'], newer['version'], newer['kinds']), ('Playable', '0.6.1', []))
+        self.assertEqual(tekken({'tekken3|USA|0.6.1': 1790000000000})['status'], 'Minor issues')   # the vote came first
+        self.assertEqual(tekken(None)['status'], 'Minor issues')                                  # no times: the report
 
     def test_votes_on_the_list(self):
         entries, _ = self.run_page([
