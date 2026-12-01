@@ -430,7 +430,7 @@
       // A game nobody rated yet shows the newest version's reports (ones that don't count, for example).
       const at = e.version || e.reports.map((r) => r.rank).filter(Boolean).sort((a, b) => Compat.compareVersions(b, a))[0];
       const versioned = e.reports.filter((r) => at && r.rank && Compat.compareVersions(r.rank, at) === 0);
-      const now = versioned.length ? versioned : e.reports;   // no version to go by: all of them
+      const now = versioned.length || e.version ? versioned : e.reports;   // nobody rated it and no version to go by: all
       const older = e.reports.filter((r) => r.url && !now.includes(r)), ref = e.key || e.name, open = olderShown.has(ref);
       const item = (r) => {
         const where = r.url ? `<a href="${escape(r.url)}" target="_blank" rel="noopener">#${r.number}</a>` : escape(r.earlier);
