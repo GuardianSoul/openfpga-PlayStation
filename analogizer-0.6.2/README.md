@@ -12,24 +12,24 @@ never driven. The link port is not used before 0.6.2, so 0.6.1 never drives SO.
 
 The path, with line numbers in `core_top.sv`:
 
-1. **The GunCon is detected** (lines 2057-2058): when the SIO reads a pad on a SNAC port and the pad answers
+1. **The GunCon is detected** (lines 2060-2061): when the SIO reads a pad on a SNAC port and the pad answers
    with ID `0x63` (GunCon), `gunconPort1` / `gunconPort2` is set. Any game that polls the pad does this; a
    light-gun game is not needed. A different pad ID on that port clears the flag again.
-2. **The SNAC port must be on** (lines 1462, 1472 and 1896): the "Analogizer: Controllers" setting (bridge address
+2. **The SNAC port must be on** (lines 1465, 1475 and 1899): the "Analogizer: Controllers" setting (bridge address
    `0x5000007C`, bits 1:0 = port 1 / port 2) enables the SNAC block. With SNAC off for a port, nothing on it is
    read, so no GunCon is detected and SO stays idle.
-3. **CSYNC is generated** (lines 1906-1909): while a GunCon is detected, `user_out[6]` is the active-low
+3. **CSYNC is generated** (lines 1909-1912): while a GunCon is detected, `user_out[6]` is the active-low
    `~(HSYNC xor VSYNC)` of the video output. As on MiSTer, this is close to composite sync, not exact: real
    CSYNC shifts the HSYNC pulses during VSYNC. On MiSTer this signal goes out on the SNAC IRQ pin. On the
    Analogizer that pin is an input, so this core sends it to the link port instead.
-4. **In NTSC, VSYNC comes 9 lines later** (lines 431, 1475-1485, 1489 and 1502): the VSYNC used for this CSYNC
+4. **In NTSC, VSYNC comes 9 lines later** (lines 431, 1478-1488, 1492 and 1505): the VSYNC used for this CSYNC
    and for the Analogizer's 15 kHz video starts 9 lines (30,717 video clocks) after the GPU's own VSYNC, about
    14 lines after vertical blanking begins. That is the NTSC gap psx-spx gives for a PS1 ("about 30000 CPU
    clocks"): games read the gun at the start of vertical blanking, and the read has to finish before VSYNC. With
    the GPU's VSYNC (about 5 lines after blanking) the gun answered "no light" for the bottom of a 240-line screen.
    PAL keeps the GPU's VSYNC (it already has about 20 lines), and so do the 31 kHz modes, where a GunCon cannot
    work. Game timing and the Pocket's own screen are unchanged; the NTSC picture on a CRT sits 9 lines higher.
-5. **It goes out on SO as an open drain** (lines 1511 and 230-233): `link_csync_n` drives SO to 0 during each
+5. **It goes out on SO as an open drain** (lines 1514 and 230-233): `link_csync_n` drives SO to 0 during each
    sync pulse (`port_tran_so_dir` 1) and releases the pin otherwise (`port_tran_so_dir` 0). The line only reads
    high between pulses if something pulls it up. Without a pull-up you may see no clean edges even while it is
    working.

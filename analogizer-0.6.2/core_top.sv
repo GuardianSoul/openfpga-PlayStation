@@ -964,7 +964,10 @@ module core_top (
     always @(posedge clk_74a) if (bridge_wr && bridge_addr==32'h50000084) deint_set<=|bridge_wr_data;
     (* async_reg="true" *) reg [1:0] deint_sync=2'b00;
     always @(posedge video_rgb_clock) deint_sync<={deint_sync[0],deint_set};
-    // az-no-overscan: Hide Overscan dropped (2026-11-29); Original shows the full frame
+    reg overscan_set=1'b1;
+    always @(posedge clk_74a) if (bridge_wr && bridge_addr==32'h5000005C) overscan_set<=|bridge_wr_data;
+    (* async_reg="true" *) reg [1:0] overscan_sync=2'b11;
+    always @(posedge video_rgb_clock) overscan_sync<={overscan_sync[0],overscan_set};
     reg stretch_set=1'b0;
     always @(posedge clk_74a) if (bridge_wr && bridge_addr==32'h50000048) stretch_set<=|bridge_wr_data;
     (* async_reg="true" *) reg [1:0] stretch_sync=2'b00;
@@ -974,8 +977,8 @@ module core_top (
     psx_video_blank_cdc apf_blank_cdc (
         .video_clk(video_rgb_clock),.blank_async(cpu_boot_reset),
         .blank_video(apf_blank_video));
-    psx_apf_video_wide #(.FILL_DISP(1), .FILL_LEAD(1), .INTERLACE_FEATURE(1), .FIELD_INVERT(1), .PAL288(1), .HYBRID(1), .LEAD_LINE(2), .VS_ON_HS(1), .ASPECT(1), .PAL_TIMING(1), .CROP_LINES(1), .SLOT368(1), .DBL320(1), .FILL_DETECT(1), .OVERSCAN_BLANK(0), .FILL_CENTER(1), .EVEN_LINES(1), .WEAVE576(1), .PAL_SHAPE(1), .FILL_BLEND(1), .PACE(1), .BOB480(1), .BOB_SMOOTH(2), .BOB_SET(1)) apf_video (.clk(video_rgb_clock), .ce(video_ce),
-        .hsync(hsync), .vsync(vsync), .hblank(hblank), .vblank(psx_vblank), .dispblank(psx_dispblank), .interlace(video_interlace), .blank(apf_blank_video), .weave(apf_weave), .field_swap(apf_swap), .bob_en(!deint_sync[1]), .pal_in(video_isPal), .hide_overscan(1'b0), .stretch(stretch_sync[1]),
+    psx_apf_video_wide #(.FILL_DISP(1), .FILL_LEAD(1), .INTERLACE_FEATURE(1), .FIELD_INVERT(1), .PAL288(1), .HYBRID(1), .LEAD_LINE(2), .VS_ON_HS(1), .ASPECT(1), .PAL_TIMING(1), .CROP_LINES(1), .SLOT368(1), .DBL320(1), .FILL_DETECT(1), .OVERSCAN_BLANK(1), .FILL_CENTER(1), .EVEN_LINES(1), .WEAVE576(1), .PAL_SHAPE(1), .FILL_BLEND(1), .PACE(1), .BOB480(1), .BOB_SMOOTH(2), .BOB_SET(1)) apf_video (.clk(video_rgb_clock), .ce(video_ce),
+        .hsync(hsync), .vsync(vsync), .hblank(hblank), .vblank(psx_vblank), .dispblank(psx_dispblank), .interlace(video_interlace), .blank(apf_blank_video), .weave(apf_weave), .field_swap(apf_swap), .bob_en(!deint_sync[1]), .pal_in(video_isPal), .hide_overscan(overscan_sync[1]), .stretch(stretch_sync[1]),
         .rgb_in({video_r,video_g,video_b}), .hs(apf_hs), .vs(apf_vs), .de(apf_de), .skip(apf_skip), .rgb(apf_rgb),
         .xo_we(xo_we), .xo_wb(xo_wb), .xo_rb(xo_rb), .xo_wx(xo_wx), .xo_wlen(xo_wlen), .xo_ce_line(xo_ce_line));   // az-scan-shared
     assign video_skip=apf_skip, video_rgb=apf_rgb;
