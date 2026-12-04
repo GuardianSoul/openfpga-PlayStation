@@ -428,7 +428,7 @@ module core_top (
     wire [7:0] receiveBufferSnac;
     psx_analogizer_top analogizer_top (.clk_74a(clk_74a),.bridge_wr(bridge_wr),.bridge_addr(bridge_addr),.bridge_wr_data(bridge_wr_data),
         .clk1x(clk1x),.clkvid(video_rgb_clock),.clkvid_90(video_rgb_clock_90),
-        .ce(video_ce),.xo_we(xo_we),.xo_wb(xo_wb),.xo_rb(xo_rb),.xo_wx(xo_wx),.xo_wlen(xo_wlen),.xo_ce_line(xo_ce_line),.r(video_r),.g(video_g),.b(video_b),.hs(hsync),.vs(vsync),.hblank(hblank),.vblank(psx_vblank),
+        .ce(video_ce),.xo_we(xo_we),.xo_wb(xo_wb),.xo_rb(xo_rb),.xo_wx(xo_wx),.xo_wlen(xo_wlen),.xo_ce_line(xo_ce_line),.r(video_r),.g(video_g),.b(video_b),.hs(hsync),.vs(vsync),.is_pal(video_isPal),.hblank(hblank),.vblank(psx_vblank),
         .snac_port1(snac_port1),.snac_port2(snac_port2),.selectedPort1Snac(selectedPort1Snac),.selectedPort2Snac(selectedPort2Snac),
         .transmitValueSnac(transmitValueSnac),.clk9Snac(clk9Snac),.beginTransferSnac(beginTransferSnac),
         .irq10Snac(irq10Snac),.actionNextSnac(actionNextSnac),.receiveValidSnac(receiveValidSnac),.ackSnac(ackSnac),
@@ -1330,8 +1330,6 @@ module psx_memcard_flush #(
     reg [QUIET_BITS-1:0] quiet = {QUIET_BITS{1'b0}};
     reg rp_pending = 1'b0;
     reg [1:0] rp_kind = 2'd0;          // 0 read, 1 getfile, 2 openfile
-    reg [4:0] piece = 5'd0;            // card-flush-chunks: the 4 KB piece being written
-    reg more = 1'b0;                   // card-flush-chunks: pieces of this flush are still to write
 
     // november-quiet-escape: exact binary expiry, no wide terminal mux.
     wire quiet_ready;
@@ -1339,13 +1337,13 @@ module psx_memcard_flush #(
         localparam [27:0] TERMINAL = 28'h8000000;
         assign quiet_ready = quiet == TERMINAL;
         always @(posedge clk)
-            if (wevent) quiet <= {QUIET_BITS{1'b0}};
+            if (wevent || c_read || c_getfile || c_openfile) quiet <= {QUIET_BITS{1'b0}};   // card-flush-cdquiet: card write or CD command
             else if (!quiet_ready)
                 quiet <= {quiet[26:0], (quiet == 0) | (quiet[27] ^ quiet[24])};
     end else begin : binary_quiet
         assign quiet_ready = &quiet;
         always @(posedge clk)
-            if (wevent) quiet <= {QUIET_BITS{1'b0}};
+            if (wevent || c_read || c_getfile || c_openfile) quiet <= {QUIET_BITS{1'b0}};   // card-flush-cdquiet: card write or CD command
             else if (!quiet_ready) quiet <= quiet + 1'b1;
     end endgenerate
     wire idle = state == S_IDLE;
@@ -1357,9 +1355,9 @@ module psx_memcard_flush #(
     assign t_getfile = idle ? c_getfile : state == S_REPLAY && rp_kind == 2'd1;
     assign t_openfile = idle ? c_openfile : state == S_REPLAY && rp_kind == 2'd2;
     assign t_id = flush_own ? SLOT_ID : c_id;
-    assign t_offset = flush_own ? {15'd0, piece, 12'd0} : c_offset;   // card-flush-chunks
-    assign t_bridge = flush_own ? {BRIDGE[31:17], piece, 12'd0} : c_bridge;
-    assign t_length = flush_own ? 32'd4096 : c_length;
+    assign t_offset = flush_own ? 32'd0 : c_offset;
+    assign t_bridge = flush_own ? BRIDGE : c_bridge;
+    assign t_length = flush_own ? LENGTH : c_length;
     assign c_done = idle ? t_done : 1'b0;
     assign busy = !idle;
     assign t_abort = c_abort && (idle || replay);   // cmd-abort-bridge: only while the cue command owns the port
@@ -1370,7 +1368,6 @@ module psx_memcard_flush #(
         hold_s <= {hold_s[0], hold};
         if (wevent) dirty <= 1'b1;
         else if (!en_s[1]) dirty <= 1'b0;
-        if (!en_s[1] && idle) more <= 1'b0;   // card-flush-chunks
         // a cue command while the port is taken waits with its parameters
         if (!idle && c_pulse) begin
             rp_pending <= 1'b1;
@@ -1378,17 +1375,14 @@ module psx_memcard_flush #(
         end
         if (c_abort && flush_own) rp_pending <= 1'b0;   // cmd-abort-bridge: a given-up command is not replayed
         case (state)
-            S_IDLE: if (more && en_s[1] && !hold_s[1] && !c_busy && !c_pulse) state <= S_ISSUE;   // card-flush-chunks: next piece
-                else if (!more && dirty && !wevent && quiet_ready && en_s[1] && !hold_s[1] && !c_busy && !c_pulse) begin
-                    dirty <= 1'b0; piece <= 5'd0; state <= S_ISSUE;
+            S_IDLE: if (dirty && !wevent && quiet_ready && en_s[1] && !hold_s[1] && !c_busy && !c_pulse) begin
+                    dirty <= 1'b0; state <= S_ISSUE;
                 end
             S_ISSUE: begin low_seen <= 1'b0; state <= S_WAIT; end
             S_WAIT: begin
                     if (!t_done) low_seen <= 1'b1;
                     else if (low_seen) begin
-                        if (t_error != 3'd0 || &piece) last_error <= t_error;
-                        if (&piece) flushes <= flushes + 8'd1;
-                        more <= !(&piece); piece <= piece + 5'd1;   // card-flush-chunks
+                        last_error <= t_error; flushes <= flushes + 8'd1;
                         state <= rp_pending || c_pulse ? S_REPLAY : S_IDLE;
                     end
                 end
@@ -1435,6 +1429,7 @@ module psx_analogizer_top #(
     input  wire [3:0]  xo_ce_line,
     input  wire [7:0]  r, g, b,
     input  wire        hs, vs, hblank, vblank,
+    input  wire        is_pal,         // az-gun-vsync: GPU PAL mode (clkvid register: gpu_videoout_async's video_config_output)
     // joypad.vhd SNAC ports (clk1x)
     output wire        snac_port1, snac_port2,
     input  wire        selectedPort1Snac, selectedPort2Snac,
@@ -1477,10 +1472,21 @@ module psx_analogizer_top #(
     assign snac_port1 = az_cs_1[0], snac_port2 = az_cs_1[1];
     assign snac_cards = az_cs_1[2];   // az-snac-cardonly: MemCards
 
+    // az-gun-vsync: NTSC output VSYNC 9 lines (30717 clkvid) after the GPU's, 3 lines wide (psx-spx: VBLANK to
+    // VSYNC ~30000 CPU clocks); link csync and 15 kHz video only, PAL and 31 kHz unchanged
+    reg az_vs_q = 1'b0, az_vsd = 1'b0;
+    reg [15:0] az_vt = 16'hFFFF;   // clkvid since the GPU's vsync rose, saturating
+    always @(posedge clkvid) begin
+        az_vs_q <= vs;
+        if (vs && !az_vs_q) az_vt <= 16'd0; else if (az_vt != 16'hFFFF) az_vt <= az_vt + 16'd1;
+        if (az_vt == 16'd30715) az_vsd <= 1'b1;
+        if (az_vt == 16'd40954) az_vsd <= 1'b0;
+    end
+    wire az_vs_out = is_pal ? vs : az_vsd;
     wire [6:0] snac_out;
     wire snac_dat, snac_ack, snac_irq;
     psx_snac #(.CARDS(1)) snac (.clk_1x(clk1x), .snacPort1(snac_port1 || snac_cards), .snacPort2(snac_port2 || snac_cards),
-        .ack_in(snac_ack), .dat_in(snac_dat), .irq_in(snac_irq), .hs(hs), .vs(vs), .user_out(snac_out),
+        .ack_in(snac_ack), .dat_in(snac_dat), .irq_in(snac_irq), .hs(hs), .vs(az_vs_out), .user_out(snac_out),   // az-gun-vsync
         .selectedPort1Snac(selectedPort1Snac), .selectedPort2Snac(selectedPort2Snac), .transmitValueSnac(transmitValueSnac),
         .clk9Snac(clk9Snac), .beginTransferSnac(beginTransferSnac), .irq10Snac(irq10Snac), .receiveBufferSnac(receiveBufferSnac),
         .receiveValidSnac(receiveValidSnac), .actionNextSnac(actionNextSnac), .ackSnac(ackSnac));
@@ -1493,7 +1499,7 @@ module psx_analogizer_top #(
         .vblank_o(sd_vblank));
     wire az31 = az_mode >= 3'd5;
     psx_analogizer #(.YC(YC), .YC_DSP(YC_DSP)) analogizer (.clk(clkvid), .clk_dac(clkvid_90), .enable(az_on), .mode(az_mode),
-        .r(az31 ? sd_r : r), .g(az31 ? sd_g : g), .b(az31 ? sd_b : b), .hs(az31 ? sd_hs : hs), .vs(az31 ? sd_vs : vs),
+        .r(az31 ? sd_r : r), .g(az31 ? sd_g : g), .b(az31 ? sd_b : b), .hs(az31 ? sd_hs : hs), .vs(az31 ? sd_vs : az_vs_out),   // az-gun-vsync
         .hblank(az31 ? sd_hblank : hblank), .vblank(az31 ? sd_vblank : vblank),
         .snac_enable(az_snac_on), .att1_n(snac_out[1]), .att2_n(snac_out[0]), .snac_cmd(snac_out[2]), .snac_clk(snac_out[5]),
         .snac_dat(snac_dat), .snac_ack(snac_ack), .snac_irq(snac_irq),
@@ -2197,3 +2203,4 @@ module psx_scandoubler #(
     end
 endmodule
 `default_nettype wire
+// card-flush-cdquiet: the card write-back waits for 3.6 s without a card write or a CD command (release062)
