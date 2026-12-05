@@ -90,9 +90,9 @@ drive_load:
 spt_of:
     li r1, 4500
     li r2, 8
-    li r3, spt_tab
+    li r3, M_SPTTAB
 .spt_lp:
-    ldt r4, [r3+0]                     ; boundary in minutes
+    ld r4, [r3+0]                      ; boundary in minutes
     if r4 == 0
         mov r15, r2
         ret
@@ -113,8 +113,7 @@ spt_of:
     addi r2, r2, 1
     addi r3, r3, 1
     b .spt_lp
-spt_tab:
-    .word 1, 5, 8, 12, 17, 24, 28, 33, 40, 45, 53, 61, 68, 75, 0
+    .dmem M_SPTTAB, 1, 5, 8, 12, 17, 24, 28, 33, 40, 45, 53, 61, 68, 75, 0
 
 ; ------------------------------------------------------------------ seek (old seekOnDisk* block, calcSeekTime, near rotation, addSeekTime)
 ; r15 = 0 seekOnDiskCmd, 1 seekOnDiskDrive, 2 seekOnDiskPlay
@@ -174,9 +173,7 @@ drv_seek:
         b .sk_near_done
     endif
     bset r11, r11, B_NEARDATA
-    sub r4, r6, r7                      ; nearRotPhase (19 bits)
-    li r5, 0x7FFFF
-    and r4, r4, r5
+    sub r4, r6, r7                      ; nearRotPhase (19 bits: r6 is a sector period < 2^19 and r7 <= r6)
     st [r0+M_ROTPHASE], r4
     bclr r11, r11, B_ROTBEFORE
     if r7 != 0
@@ -306,10 +303,10 @@ rotslots:
     shr4 r15, r15
     shr4 r15, r15                        ; LBA / 4096
     andi r15, r15, 127
-    li r1, rot_tab
+    li r1, M_ROTTAB
     li r2, 10
 .rs_lp:
-    ldt r3, [r1+0]
+    ld r3, [r1+0]
     if r3 == 0
         mov r15, r2
         ret
@@ -321,8 +318,7 @@ rotslots:
     addi r1, r1, 1
     addi r2, r2, 1
     b .rs_lp
-rot_tab:
-    .word 3, 7, 12, 18, 23, 30, 36, 43, 51, 59, 67, 76, 85, 0
+    .dmem M_ROTTAB, 3, 7, 12, 18, 23, 30, 36, 43, 51, 59, 67, 76, 85, 0
 
 ; seek time in clocks (old calcSeekTime / near rotation / ROT_SUBTRACT) -> r15
 seek_time:
@@ -729,9 +725,15 @@ drv_setmode:
     mov r1, r9
     mov r9, r3
     out P_modeReg, r9
-    xor r1, r1, r3
-    btst r1, 7
+    btst r1, 7                          ; speed bit changed? (old r1, new r3)
+    bne .smd_o1
+    btst r3, 7
     beq .smd_done
+    b .smd_chg
+.smd_o1:
+    btst r3, 7
+    bne .smd_done
+.smd_chg:
     if r10 == D_SPEEDTOC
     elif r10 == D_SEEKIMPL
     elif r10 == D_IDLE
@@ -954,9 +956,7 @@ drv_stage:
     if r6 != 0
         btst r5, SB_processCDDASector       ; fast forward on audio
         beq .dg_ff
-        add r15, r4, r6
-        li r6, 0x7FFFF
-        and r15, r15, r6
+        add r15, r4, r6                 ; < 2^19 for any CD (LBA <= 450,000), no wrap mask
     endif
 .dg_ff:
     li r1, P_readLBA
@@ -1005,7 +1005,7 @@ drv_stage:
 wq_put:                                      ; staged write r15 -> port r1 on the DRIVE slot
     out WQ_DATA, r15
     li r15, 0x100                            ; slot 2 << 7
-    or r15, r15, r1
+    add r15, r15, r1                         ; = or: port < 128
     out WQ_TAG, r15
     ret
 

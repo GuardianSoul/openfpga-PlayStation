@@ -46,6 +46,9 @@ from tool_paths import ROOT, find_tool
 BASE = Path(os.environ['PSX_FIT_BASE']) if os.environ.get('PSX_FIT_BASE') else next(
     (p for p in (ROOT / 'build/claude-fit/F-nopool', ROOT.parent / 'claude-fit/F-nopool') if p.exists()),
     ROOT / 'build/claude-fit/F-nopool')
+# Its gpu-sources/ (the nine RELEASE files, 2026-10-15) are committed in sim/reference/f-nopool-gpu, so the checks
+# still run once the build/ copy is pruned; a PSX_FIT_BASE or build/ copy wins when present.
+GPU_SOURCES = BASE / 'gpu-sources' if (BASE / 'gpu-sources/gpu_poly.vhd').exists() else ROOT / 'sim/reference/f-nopool-gpu'
 RELEASE = ('gpu.vhd', 'gpu_poly.vhd', 'gpu_line.vhd', 'gpu_pixelpipeline.vhd', 'gpu_rect.vhd', 'gpu_fillVram.vhd',
            'gpu_vram2cpu.vhd', 'gpu_vram2vram.vhd', 'psx_gpu_read_math.vhd')
 # (library, file) in the release apf_top.qsf order; release names come from BASE.
@@ -81,7 +84,7 @@ def source_text(name, candidate, fault):
     if name.startswith('sim:'):
         return (UPSTREAM / 'sim/system/src/mem' / name[4:]).read_text(), str(UPSTREAM / 'sim/system/src/mem' / name[4:])
     if name in RELEASE:
-        path = BASE / 'gpu-sources' / name
+        path = GPU_SOURCES / name
     elif name == 'gpu_videoout_async.vhd':
         path = None
     else:
@@ -332,7 +335,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--no-faults', action='store_true', help='Skip the planted-fault runs')
     args = parser.parse_args()
-    if not (BASE / 'gpu-sources/gpu_poly.vhd').exists(): raise SystemExit(f'Release base GPU sources not found in {BASE}')
+    if not (GPU_SOURCES / 'gpu_poly.vhd').exists(): raise SystemExit(f'Release base GPU sources not found in {GPU_SOURCES}')
     ghdl = find_tool('ghdl'); verilator = find_tool('verilator')
     if not ghdl or not verilator: raise SystemExit('GHDL and Verilator required')
     started = time.time()
@@ -354,7 +357,7 @@ def main():
                                                     'sheared_4096', 'decide_skip', 'decide_sheared', 'dxV_nonzero'))
     rejected = {r['fault']: not r['passed'] for r in faults}
     passed = main_result['passed'] and covered and all(rejected.values()) and (args.no_faults or len(rejected) == len(FAULTS))
-    report = {'passed': passed, 'release_base': str(BASE), 'seconds': round(time.time() - started, 1),
+    report = {'passed': passed, 'release_base': str(GPU_SOURCES), 'seconds': round(time.time() - started, 1),
               'baseline': 'area_reg_text(release gpu_poly), all other release GPU sources unchanged',
               'candidate_description': 'dy_ram_text(area_reg_text(release gpu_poly))',
               'baseline_sources': baseline[0], 'baseline_verilog_sha256': digest(baseline[1]),

@@ -5,6 +5,7 @@ import sys
 import json
 import shutil
 import re
+from pathlib import Path
 
 from reference_gte_vectors import write_vectors
 from reference_mdec_vectors import write_vectors as write_mdec_vectors
@@ -15,7 +16,27 @@ from prepare_reset_only import reset_only_source
 from tool_paths import ROOT, find_tool
 
 
+GHDL_LIBS = ('mem', 'cdadapt', 'optimized')
+
+
+def ghdl_library_dirs(command, directory):
+    """GHDL names objects by source basename, so libraries sharing one workdir overwrite each other's
+    dpram.o / cd_xa.o and work.dpram then fails to link. Each non-work library gets its own workdir."""
+    if len(command) < 2 or Path(command[0]).name != 'ghdl' or command[1] not in ('-a', '-e', '-r'):
+        return command
+    extra = []
+    for option in command[2:]:
+        if option.startswith('--work=') and option[7:] in GHDL_LIBS:
+            libdir = Path(directory)/'lib'/option[7:]
+            libdir.mkdir(parents=True, exist_ok=True)
+            extra.append(f'--workdir={libdir}')
+    extra += [f'-P{Path(directory)/"lib"/name}' for name in GHDL_LIBS]
+    tail = ['--max-stack-alloc=0'] if command[1] == '-r' else []  # 4 MB bench RAMs (newer GHDL default 128 kB)
+    return [command[0], command[1], *extra, *command[2:], *tail]
+
+
 def checked(command, directory, log, timeout=60):
+    command = ghdl_library_dirs(command, directory)
     result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=timeout)
     with log.open('a') as output:
         output.write(' '.join(command) + '\n' + result.stdout + result.stderr + '\n')
@@ -211,6 +232,7 @@ def main():
     (reset_folder/'manifest.json').write_text(json.dumps(reset_source,indent=2)+'\n')
     checked([ghdl,'-a','--std=08','--work=optimized',reset_source['path']],output_dir,log)
     checked([ghdl,'-a','--std=08',str(ROOT/'sim/reference/tb_mister_reset_only.vhd')],output_dir,log)
+    checked([ghdl,'-e','--std=08','tb_mister_reset_only'],output_dir,log)  # the LLVM/GCC GHDL needs -e before -r
     for args in (['-gROUNDS=2','-gSEED=2'],["-gFASTSIM='1'",'-gROUNDS=2','-gSEED=1']):
         result=checked([ghdl,'-r','--std=08','tb_mister_reset_only',*args,
                         '--assert-level=error','--ieee-asserts=disable-at-0'],output_dir,log,timeout=300)

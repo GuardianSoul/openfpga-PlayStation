@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import sys
 import zipfile
 
 import build_chip32_loader
@@ -76,6 +77,7 @@ def main():
     parser.add_argument('--fill-blend', action='store_true', help='prepare --fill-blend: the Fill slots are 800 wide')
     parser.add_argument('--wide-blend', action='store_true', help='prepare --wide-blend: slot 2 is 800x240, Core Settings "Wide Pixels"')
     parser.add_argument('--dock-test', action='store_true', help='prepare --dock-test: Core Settings "Dock test" list')
+    parser.add_argument('--display-modes', default='0x10,0x40,0x30,0x20,0xE1,0xE0', help='comma-separated APF display mode ids for video.json, menu order (e.g. 0x10); empty: none (docs/display-modes.md)')
     parser.add_argument('--weave-576', action='store_true', help='prepare --weave-576 slot table: 640x576 PAL 480i Fit, 640x536 PAL Fill, 640x448 NTSC Fill')
     parser.add_argument('--height-slots', action='store_true', help='With --fill-detect: slots by height only, slot = {Fill, PAL, 480i}: 640x240/480/288/576 at 4:3, 640x224/448/268/536 at 10:9 (prepare --height-slots)')
     parser.add_argument('--fill-detect', action='store_true', help='With --aspect-setting: the Fill Screen slots are 640x224, 640x448 and 640x268 for the overscan crop (prepare --fill-detect)')
@@ -136,7 +138,9 @@ def main():
         'version': args.version, 'date_release': '2026-10-14'},
         'framework': {'target_product': 'Analogue Pocket', 'version_required': '1.1',
             'sleep_supported': args.save_states, 'dock': {'supported': True, 'analog_output': False},
-            'hardware': {'link_port': False, 'cartridge_adapter': -1}},
+            # The Analogizer sits on the cartridge port (cartridge_adapter 0; -1 leaves the port off and
+            # the Analogizer shows no video), and its GunCon csync goes out on the link port.
+            'hardware': {'link_port': args.analogizer, 'cartridge_adapter': 0 if args.analogizer else -1}},
         'cores': [{'name': 'default', 'id': 0, 'filename': 'bitstream.rbf_r'}]}})
     # psx_bios_loader accepts slot id 0 at bridge address 0, exactly 512 KiB.
     slots = [{'name': 'BIOS', 'id': 0, 'required': True, 'parameters': '0x008', 'deferload': False,
@@ -309,6 +313,10 @@ def main():
         {'width': w, 'height': h, 'aspect_w': 4, 'aspect_h': 3, 'rotation': 0, 'mirror': 0}
         for w, h in ((640, 240), (320, 240), (256, 240), (mid, 240), (512, 240))
         + ((((640, 480), (mid if args.slot6_368 else 512, 480), (320, 288)) if args.pal288 else ((640, 480), (512, 480), (mid, 480))) if args.slots480 else ())]}})
+    if args.display_modes:
+        sys.path.insert(0, str(Path(__file__).resolve().parent / 'release062'))
+        import package_analogizer   # one id list and check for both packagers
+        (core/'video.json').write_bytes(package_analogizer.video_json((core/'video.json').read_bytes(), args.display_modes))
     # With --shoulder-setting the Settings pick what L and R send, so the
     # Controls list names the plain buttons.
     # With --shoulder-setting, Core Settings decide what each Pocket button

@@ -12,6 +12,9 @@
 #include "verilated.h"
 #include "verilated_save.h"
 #include "psx_checkpoint_host.h"
+#if VM_COVERAGE
+#include "verilated_cov.h"   // HWCOMPARE_VFLAGS=--coverage-toggle: register toggle coverage for the room sweep
+#endif
 
 static constexpr uint64_t MAGIC=0x5053584348500001ULL;
 static constexpr std::array<uint64_t,4> PERIOD={14762550,7381275,4920850,9312170};
@@ -21,13 +24,20 @@ struct Driver {
     std::array<uint64_t,4> next=PERIOD;
     PsxCheckpointHost host;
     void save(const std::string& path,Vpsx_checkpoint& model) {
+#if VM_COVERAGE
+        (void)path; (void)model; return;   // coverage builds cannot be --savable
+#else
         VerilatedSave out; out.open(path.c_str());
         if(!out.isOpen()) throw std::runtime_error("Cannot write checkpoint");
         out<<MAGIC<<time<<falling_edges<<audio_frames<<audio_nonzero;
         for(auto value:next) out<<value;
         host.save(out); out<<model; out.close();
+#endif
     }
     void restore(const std::string& path,Vpsx_checkpoint& model) {
+#if VM_COVERAGE
+        (void)path; (void)model; throw std::runtime_error("coverage builds cannot restore checkpoints");
+#else
         VerilatedRestore in; in.open(path.c_str());
         if(!in.isOpen()) throw std::runtime_error("Cannot read checkpoint");
         uint64_t magic=0; in>>magic;
@@ -35,6 +45,7 @@ struct Driver {
         in>>time>>falling_edges>>audio_frames>>audio_nonzero;
         for(auto& value:next) in>>value;
         host.restore(in); in>>model; in.close();
+#endif
     }
 };
 
@@ -117,6 +128,9 @@ int main(int argc,char** argv) {
                     std::cout<<"PROGRESS cycles="<<model->cycles<<" pc="<<std::hex<<model->cpu_pc<<std::dec
                              <<" sectors="<<driver.host.sectors<<"\n"<<std::flush;
                     audio.flush();trace.flush();
+#if VM_COVERAGE
+                    if(model->cycles%5000000==0) Verilated::threadContextp()->coveragep()->write("coverage.dat");   // partial dumps (cumulative)
+#endif
                 }
             }
             for(unsigned i=0;i<4;i++) if(driver.next[i]==driver.time) {
@@ -159,6 +173,9 @@ int main(int argc,char** argv) {
               <<",\"audio_frames\":"<<driver.audio_frames<<",\"audio_nonzero\":"<<driver.audio_nonzero<<"}\n";
         std::cout<<"STOP cycles="<<model->cycles<<" checks="<<model->checks<<" sectors="<<driver.host.sectors<<'\n';
         model->final();
+#if VM_COVERAGE
+        Verilated::threadContextp()->coveragep()->write("coverage.dat");
+#endif
         if(diagnostic && !model->diagnostic_done && !(saved && number(argc,argv,"stop_at_checkpoint",0))) return 2;
         return 0;
     } catch(const std::exception& error) {

@@ -855,7 +855,6 @@ sq_gettd:                              ; status, minutes, seconds (track 0: disc
     b sq_arm_ack
 sq_test:                               ; ten counts (reset at 11), leading counts skipped
     call param0
-    li r2, test_tab
     if r3 == 4
         li r1, 9                       ; one byte: status
         call .st_skips
@@ -874,18 +873,18 @@ sq_test:                               ; ten counts (reset at 11), leading count
         b sq_arm_ack
     elif r3 == 0x20
         li r1, 6
-        addi r2, r2, 0
+        li r2, 0
     else
         in r4, IN_region
         if r4 == 0
             li r1, 3
-            addi r2, r2, 4
+            li r2, 1
         elif r4 == 1
             li r1, 1
-            addi r2, r2, 11
+            li r2, 2
         elif r4 == 2
             li r1, 0
-            addi r2, r2, 20
+            li r2, 3
         else
             li r1, 10                  ; region 3: no bytes
             call .st_skips
@@ -893,15 +892,14 @@ sq_test:                               ; ten counts (reset at 11), leading count
         endif
     endif
     call .st_skips
-    li r4, 10
-    sub r4, r4, r1                     ; bytes to copy
-.st_copy:
-    ldt r15, [r2+0]
-    call sq_lit
-    addi r2, r2, 1
-    addi r4, r4, -1
-    if r4 != 0
-        b .st_copy
+    if r2 == 0                         ; the remaining 10 - r1 counts: the string as literals
+        call .st_s20
+    elif r2 == 1
+        call .st_uc
+    elif r2 == 2
+        call .st_jp
+    else
+        call .st_eu
     endif
     b sq_arm_ack
 .st_skips:                             ; push r1 skip entries
@@ -915,11 +913,76 @@ sq_test:                               ; ten counts (reset at 11), leading count
         endif
     endif
     ret
-test_tab:
-    .word 0x95, 0x05, 0x16, 0xC1
-    .word 0x66, 0x6F, 0x72, 0x20, 0x55, 0x2F, 0x43
-    .word 0x66, 0x6F, 0x72, 0x20, 0x4A, 0x61, 0x70, 0x61, 0x6E
-    .word 0x66, 0x6F, 0x72, 0x20, 0x45, 0x75, 0x72, 0x6F, 0x70, 0x65
+; Test 0x20 date and region strings, pushed as literals
+.st_s20:
+    li r15, 0x95
+    call sq_lit
+    li r15, 0x05
+    call sq_lit
+    li r15, 0x16
+    call sq_lit
+    li r15, 0xC1
+    call sq_lit
+    ret
+.st_uc:
+    li r15, 0x66
+    call sq_lit
+    li r15, 0x6F
+    call sq_lit
+    li r15, 0x72
+    call sq_lit
+    li r15, 0x20
+    call sq_lit
+    li r15, 0x55
+    call sq_lit
+    li r15, 0x2F
+    call sq_lit
+    li r15, 0x43
+    call sq_lit
+    ret
+.st_jp:
+    li r15, 0x66
+    call sq_lit
+    li r15, 0x6F
+    call sq_lit
+    li r15, 0x72
+    call sq_lit
+    li r15, 0x20
+    call sq_lit
+    li r15, 0x4A
+    call sq_lit
+    li r15, 0x61
+    call sq_lit
+    li r15, 0x70
+    call sq_lit
+    li r15, 0x61
+    call sq_lit
+    li r15, 0x6E
+    call sq_lit
+    ret
+.st_eu:
+    li r15, 0x66
+    call sq_lit
+    li r15, 0x6F
+    call sq_lit
+    li r15, 0x72
+    call sq_lit
+    li r15, 0x20
+    call sq_lit
+    li r15, 0x45
+    call sq_lit
+    li r15, 0x75
+    call sq_lit
+    li r15, 0x72
+    call sq_lit
+    li r15, 0x6F
+    call sq_lit
+    li r15, 0x70
+    call sq_lit
+    li r15, 0x65
+    call sq_lit
+    ret
+
 
 ; ------------------------------------------------------------------ ACK fired: the command's own effects (handleCommand)
 cmd_exec:

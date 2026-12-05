@@ -1,4 +1,4 @@
-"""Read-only, single-track MODE2/2352 CUE reader for local PSX disc tests.
+"""Read-only Mode 2 data-track reader for local PSX disc tests.
 
 Format sources: ECMA-119 directory records and psx-spx CDROM format/EXE docs.
 This does not emulate a CD drive or verify sector EDC/ECC or retail dump hashes.
@@ -26,11 +26,13 @@ class CueTrack:
     sectors: int
 
 
-def read_cue(path):
+def read_cue(path, *, allow_audio=False):
     cue = Path(path).resolve()
     filename = None
     track_seen = False
     index = None
+    audio_seen = False
+    audio_index = None
     for line_number, line in enumerate(cue.read_text(encoding='utf-8-sig').splitlines(), 1):
         if not line.strip() or line.lstrip().upper().startswith('REM '):
             continue
@@ -43,31 +45,44 @@ def read_cue(path):
             filename = fields[1]
         elif command == 'TRACK' and fields[1:] == ['01', 'MODE2/2352'] and filename and not track_seen:
             track_seen = True
-        elif command == 'INDEX' and len(fields) == 3 and fields[1] == '01' and track_seen and index is None:
+        elif allow_audio and command == 'TRACK' and fields[1:] == ['02', 'AUDIO'] and index is not None and not audio_seen:
+            audio_seen = True
+        elif (command == 'INDEX' and len(fields) == 3 and fields[1] == '01' and track_seen
+              and (index is None or (audio_seen and audio_index is None))):
             match = re.fullmatch(r'(\d+):(\d{2}):(\d{2})', fields[2])
             if not match:
                 raise ImageError('Malformed INDEX time')
             minute, second, frame = map(int, match.groups())
             if second >= 60 or frame >= 75:
                 raise ImageError('INDEX time out of range')
-            index = (minute * 60 + second) * 75 + frame
+            sector = (minute * 60 + second) * 75 + frame
+            if audio_seen:
+                audio_index = sector
+            else:
+                index = sector
         else:
-            raise ImageError(f'CUE line {line_number}: only one FILE, TRACK 01 MODE2/2352 and INDEX 01 are supported')
+            suffix = ' and optional TRACK 02 AUDIO' if allow_audio else ''
+            raise ImageError(f'CUE line {line_number}: expected one FILE, TRACK 01 MODE2/2352{suffix}, each with INDEX 01')
     if filename is None or not track_seen or index is None:
         raise ImageError('Incomplete CUE')
     image = (cue.parent / filename).resolve()
     size = image.stat().st_size
     if size == 0 or size % RAW_SECTOR_SIZE:
         raise ImageError('BIN size is not a positive multiple of 2352 bytes')
-    sectors = size // RAW_SECTOR_SIZE - index
+    end = size // RAW_SECTOR_SIZE
+    if audio_seen:
+        if audio_index is None or not index < audio_index < end:
+            raise ImageError('Audio INDEX 01 must follow the data track and leave audio sectors')
+        end = audio_index
+    sectors = end - index
     if sectors <= 0:
         raise ImageError('INDEX 01 is beyond the image')
     return CueTrack(cue, image, index, sectors)
 
 
 class DiscImage:
-    def __init__(self, cue):
-        self.track = read_cue(cue)
+    def __init__(self, cue, *, allow_audio=False):
+        self.track = read_cue(cue, allow_audio=allow_audio)
         self.file = self.track.image.open('rb')
 
     def __enter__(self):
@@ -185,8 +200,8 @@ def root_directory(image):
     return pvd[40:72].decode('ascii').rstrip(' \0'), blocks, entries
 
 
-def inspect_disc(cue, include_hash=False):
-    with DiscImage(cue) as image:
+def inspect_disc(cue, include_hash=False, *, allow_audio=False):
+    with DiscImage(cue, allow_audio=allow_audio) as image:
         volume, blocks, entries = root_directory(image)
         cnf_record = entries.get('SYSTEM.CNF;1')
         if not cnf_record or cnf_record['directory']:

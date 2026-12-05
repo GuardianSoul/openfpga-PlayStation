@@ -65,6 +65,7 @@ module tb_cd_stream;
  reg [15:0] disc_slot_id=16'h20;reg disc_select_strobe=0;
  wire disc_change_done,has_disc,disc_pending,stream_idle;wire [7:0] disc_generation;wire [19:0] sector_count;
  reg cd_hps_req=0;reg [31:0] cd_hps_lba=0;
+ reg [20:0] cd_hps_hint=0;   // cd-host-hint (CD_STREAM_HINT builds)
  wire cd_hps_ack,cd_hps_write;wire [15:0] cd_hps_data;
  wire [8:0] trackinfo_addr;wire [31:0] trackinfo_data;wire trackinfo_write;
 `ifndef CD_STREAM_NBUF
@@ -87,7 +88,11 @@ module tb_cd_stream;
   .read_error(read_error),.clk(cclk),.reset(reset),.host_region(2'd2),.disc_slot_id(disc_slot_id),
   .disc_select_strobe(disc_select_strobe),.disc_change_done(disc_change_done),.has_disc(has_disc),
   .disc_pending(disc_pending),.disc_generation(disc_generation),.sector_count(sector_count),.stream_idle(stream_idle),
-  .cd_hps_req(cd_hps_req),.cd_hps_lba(cd_hps_lba),.cd_hps_ack(cd_hps_ack),.cd_hps_write(cd_hps_write),
+  .cd_hps_req(cd_hps_req),.cd_hps_lba(cd_hps_lba),
+`ifdef CD_STREAM_HINT
+  .cd_hps_hint(cd_hps_hint),
+`endif
+  .cd_hps_ack(cd_hps_ack),.cd_hps_write(cd_hps_write),
   .cd_hps_data(cd_hps_data),.trackinfo_addr(trackinfo_addr),.trackinfo_data(trackinfo_data),
   .trackinfo_write(trackinfo_write));
  core_bridge_cmd commands(.clk(hclk),.bridge_endian_little(1'b1),.bridge_addr(bridge_addr),
@@ -188,8 +193,12 @@ module tb_cd_stream;
   end
  endtask
  reg op_table=0,op_allcomplete=0,op_update=0;integer update_value=0;
- integer apf_latency=0,apf_spacing=0,fail_offset=-1,reads=0,read_bytes=0;
- integer apf_seed=7,sbi_reads=0,tb_reads=0;reg tb_fail=0;
+ integer apf_latency=0,apf_spacing=0,fail_offset=-1,reads=0,read_bytes=0,sector_spikes=0,spike_hclk=1600000;   // case 11: +SPIKE=<hclk>
+ integer apf_seed=7,sbi_reads=0,tb_reads=0,tb_gens=0;reg tb_fail=0;
+ // cue_mount.c msf(): BCD minutes << 8 | BCD seconds of v sectors
+ function automatic [31:0] gt_msf(input integer v);
+  integer m,sec;m=v/4500;sec=v/75%60;return {16'b0,4'(m/10),4'(m%10),4'(sec/10),4'(sec%10)};
+ endfunction
  reg [31:0] meta_tb[0:399];
  reg apf_enabled=1,apf_shuffle=0,apf_serving=0;
  task automatic serve_target();
@@ -206,6 +215,25 @@ module tb_cd_stream;
   if(status[15:0]!=16'h0180) $fatal(1,"APF target opcode %h",status[15:0]);
   read_bus(32'hf8001020,id);read_bus(32'hf8001024,offset);
   read_bus(32'hf8001028,addr);read_bus(32'hf800102c,length);
+`ifdef CD_STREAM_GT
+  // cd-stream-gentable (release062 area061_cd_stream_gentable.py): psx_cue_mount's CUE_GENTABLE firmware answers the
+  // stream's table requests (any slot disc+TABLE_OFFSET; offset = the disc's end LBA x 2,352): length 1,604 with the
+  // generated single-track table, 1,600 with the slot's file, or generated when that read fails.
+  if(`CD_STREAM_TB!=0 && id>=16'h20+`CD_STREAM_TB && id<16'h30+`CD_STREAM_TB) begin
+   integer e;
+   if((length!=1600 && length!=1604) || offset%2352!=0 || offset==0 || addr!=32'h24000000+(`CD_STREAM_NBUF-1)*32'h1000)
+    $fatal(1,"Track table request shape id=%h offset=%0d length=%0d",id,offset,length);
+   e=offset/2352;
+   write_bus(32'hf8001000,swap(32'h62750000));
+   if(length==1600 && id==16'h60 && !tb_fail) begin
+    for(integer n=0;n<400;n++) write_bus(addr+n*4,meta_tb[n]);
+    tb_reads++;write_bus(32'hf8001000,swap(32'h6f6b0000));return;
+   end
+   if(length==1600) begin tb_reads+=id==16'h60;tb_fail=0;end   // a file read that fails (or no file): generated
+   for(integer n=0;n<400;n++) write_bus(addr+n*4,n==0 ? 32'h101 : n==1 ? e : n==2 ? gt_msf(e) : n==5 ? e-1 : n==6 ? 32'd2 : 32'd0);
+   tb_gens++;write_bus(32'hf8001000,swap(32'h6f6b0000));return;
+  end
+`endif
   if(`CD_STREAM_TB!=0 && id==16'h60) begin
    if(length!=1600 || offset!=0 || addr!=32'h24000000+(`CD_STREAM_NBUF-1)*32'h1000) $fatal(1,"APF track table read shape");
    write_bus(32'hf8001000,swap(32'h62750000));
@@ -225,6 +253,7 @@ module tb_cd_stream;
    $fatal(1,"APF sector read shape id=%h offset=%0d addr=%h length=%0d",id,offset,addr,length);
   write_bus(32'hf8001000,swap(32'h62750000));apf_serving=1;
   delay=apf_latency==0 ? 0 : $urandom(apf_seed)%apf_latency;apf_seed++;
+  if(test_case==11) begin delay=(sector_spikes%12==11) ? spike_hclk : 80000;sector_spikes=sector_spikes+1;end   // read-ahead depth: 1 ms reads, a 21.5 ms SD spike every 12th
   repeat(delay) @(negedge hclk);
   if(slot_size(id)<0 || offset+2352>(slot_size(id)/2352)*2352)
    $fatal(1,"APF read outside the image slot=%h offset=%0d",id,offset);
@@ -344,10 +373,12 @@ module tb_cd_stream;
  integer test_case=0,base_changes;
  initial begin
   if($value$plusargs("CASE=%d",test_case)) begin end
+  if($value$plusargs("SPIKE=%d",spike_hclk)) begin end
   base_changes=0;
   $readmemh({"meta-a.hex"},meta_a);if(`CD_STREAM_TRACKS>1) $readmemh({"meta-mt.hex"},meta_mt);if(`CD_STREAM_TB!=0) $readmemh({"meta-tb.hex"},meta_tb);$readmemh({"meta-b.hex"},meta_b);$readmemh({"meta-a2.hex"},meta_a2);$readmemh({"meta-big.hex"},meta_big);
   size_a=sectors_a*2352;size_b=sectors_b*2352;size_a2=30*2352;
   if(test_case==1) begin apf_latency=60000;apf_spacing=6;apf_shuffle=1;end  // up to ~0.8 ms per sector
+  else if(test_case==10) begin apf_latency=60000;apf_spacing=2;end   // cd-host-hint: slow APF
   else if(test_case==5) begin apf_latency=60000;apf_spacing=2;end
   else begin apf_latency=400;apf_spacing=2;end
   repeat(6) @(negedge cclk);host_reset=0;reset=0;
@@ -358,6 +389,35 @@ module tb_cd_stream;
   base_changes=change_count;
   check_table(0);
   case(test_case)
+   11: begin
+    // Read-ahead depth (cd_stream_nbuf6 price probe): the drive asks for 72 sectors at the 2x period (225,792 core
+    // clocks) while the SD answers in 1 ms with a 21.5 ms spike every 12th read; report how many requests stall.
+    integer late,lw,stall;
+    late=0;stall=0;
+    for(integer l=150;l<150+36;l++) begin
+     max_wait=0;fetch(16'h20,sectors_a,l>=190 ? l-40 : l,0);lw=max_wait;
+     if(lw>2000) begin late++;stall+=lw; end
+     repeat(225792-1200) @(negedge cclk);
+    end
+    $display("read-ahead NBUF %0d: %0d of 36 sectors late, %0d core clocks stalled",`CD_STREAM_NBUF,late,stall);
+   end
+   10: begin
+    // cd-host-hint: an idle Setloc's hint starts the host read of its target; the later fetch of that sector is
+    // resident or in flight. Five far targets after a sequential read; each hinted fetch must be served within
+    // 3,000 core clocks (an APF answer here takes up to 60,000 host clocks), the unhinted one is reported.
+    integer hw[0:4],w0,i0;
+    sequential(16'h20,sectors_a,150,2,0);
+    w0=max_wait;max_wait=0;
+    fetch(16'h20,sectors_a,175,0);
+    $display("unhinted far fetch: %0d core clocks", max_wait);
+    for(i0=0;i0<5;i0++) begin
+     @(negedge cclk);cd_hps_hint={1'b1,20'(160+i0*7)};@(negedge cclk);cd_hps_hint=0;
+     repeat(300000) @(negedge cclk);   // the drive's speed switch / seek, longer than the host read
+     max_wait=0;fetch(16'h20,sectors_a,160+i0*7,0);hw[i0]=max_wait;
+     $display("hinted fetch %0d (lba %0d): %0d core clocks",i0,160+i0*7,hw[i0]);
+     if(hw[i0]>3000) $fatal(1,"Hinted sector %0d not resident: %0d core clocks",160+i0*7,hw[i0]);
+    end
+   end
    2: begin
     // APF read error: that sector gets no answer (cd-fetch-err K_ERR), later sectors recover.
     fail_offset=(170-150)*2352;
@@ -509,8 +569,8 @@ module tb_cd_stream;
 `ifdef CD_STREAM_ARB
   if(card_commands==0 || card_errors!=0) $fatal(1,"Card client did not share the port: %0d/%0d",card_commands,card_errors);
 `endif
-  $display("PASS CD STREAM case=%0d card_commands=%0d checks=%0d sectors=%0d apf_reads=%0d bytes=%0d max_wait=%0d mean_wait=%0d",
-   test_case,card_commands,checks,sector_reads,reads,read_bytes,max_wait,total_wait/(sector_reads==0 ? 1:sector_reads));
+  $display("PASS CD STREAM case=%0d card_commands=%0d checks=%0d sectors=%0d apf_reads=%0d bytes=%0d max_wait=%0d mean_wait=%0d tb_gens=%0d",
+   test_case,card_commands,checks,sector_reads,reads,read_bytes,max_wait,total_wait/(sector_reads==0 ? 1:sector_reads),tb_gens);
   $finish;
  end
  initial begin #2000000000;$fatal(1,"CD stream timeout");end

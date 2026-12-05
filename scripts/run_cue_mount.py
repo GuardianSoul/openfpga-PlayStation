@@ -93,6 +93,12 @@ EIGHT_SIZES = {'Eight (Track 1).bin': 40, **{f'Eight (Track {k}).bin': 20 + k fo
 MANY72 = 'FILE "Many72 (Track 01).bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' + ''.join(
     f'FILE "Many72 (Track {k:02d}).bin" BINARY\n  TRACK {k:02d} AUDIO\n    INDEX 01 00:00:00\n' for k in range(2, 73))
 MANY72_SIZES = {'Many72 (Track 01).bin': 40, **{f'Many72 (Track {k:02d}).bin': 3 + k % 5 for k in range(2, 73)}}
+# cue-direct (area061_cue_direct.py): six files, the game JSON's slots only for files 0-3 (the core declares 101-104;
+# Rayman (Japan) has 48 files): file 4 has no slot, so the mount reads by path; CUE_DIRECT keeps files 0 and 1 on
+# their own slots (no reopen of Track 01 after an audio track).
+SIX = 'FILE "Six (Track 1).bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' + ''.join(
+    f'FILE "Six (Track {k}).bin" BINARY\n  TRACK {k:02d} AUDIO\n    INDEX 01 00:00:00\n' for k in range(2, 7))
+SIX_SIZES = {'Six (Track 1).bin': 40, **{f'Six (Track {k}).bin': 6 + k for k in range(2, 7)}}
 CASES = [
     ('redump', *REDUMP, 'ok'),
     # BOM, LF only, lower case keywords, merged image with INDEX 00 inside
@@ -203,6 +209,8 @@ CASES = [
     # firmware's limit, asked again, the data (needs CUE_MOUNT_SV with save-cmd-abort; drive-state.md).
     ('stream-drop', *REDUMP, 'ok', 'json-cue'),
     ('stream-giveup', *REDUMP, 'ok', 'json-cue'),
+    ('stream-audio-err', *REDUMP, 'ok', 'json-cue'),
+    ('stream-audio-silence', *REDUMP, 'ok', 'json-cue'),
     # A save holds the drive: no APF command while it does, the read after it (needs CUE_MOUNT_SV with
     # save-readout-end; drive-state.md section 9).
     ('stream-hold', *REDUMP, 'ok', 'json-cue'),
@@ -240,6 +248,7 @@ CASES = [
     # MODE2/2352, audio bit 0), from a game JSON with its .bin files in
     # slots 101 and 102 and the size block, and picked with Load disc.
     ('json-data2', 'Bof', 'Bof.cue', DATA2, {'Bof (Track 1).bin': 300, 'Bof (Track 2).bin': 170}, 'ok', 'json-slots'),
+    ('json-slots4', 'Six', 'Six.cue', SIX, SIX_SIZES, 'ok', 'json-slots4'),
     ('pick-data2', 'Bof', 'Bof.cue', DATA2, {'Bof (Track 1).bin': 300, 'Bof (Track 2).bin': 170}, 'ok'),
     # Track sizes (slot 97, '-tsz'): a game JSON whose files are opened by
     # path; the boot mount opens only the last file (its check) and the
@@ -435,7 +444,8 @@ SIZE_ARGS = {'json-cold-giveup': ['+sizes', '+mountlimit=40000000'], 'json-wake-
              'launch-m3u-five': ['+menu2=4', '+slot2=101'],
              'stream-err': ['+serr=5', f'+spause={BENCH_WAIT//4*MIN_TURN}'], 'stream-err-open': ['+sopen=3', '+serr=2', f'+spause={BENCH_WAIT//4*MIN_TURN}'],
              'stream-stall': ['+sstall=1500000'], 'stream-dead-pick': ['+sdead'],
-             'stream-stale': ['+sstale=3'], 'stream-menu-err': ['+smenu'], 'stream-drop': ['+sdrop=3'], 'stream-giveup': ['+serr=12', '+sgiveup', f'+spause={BENCH_WAIT//4*MIN_TURN}'], 'stream-hold': ['+shold']}
+             'stream-stale': ['+sstale=3'], 'stream-menu-err': ['+smenu'], 'stream-drop': ['+sdrop=3'], 'stream-giveup': ['+serr=12', '+sgiveup', f'+spause={BENCH_WAIT//4*MIN_TURN}'], 'stream-hold': ['+shold'],
+             'stream-audio-err': ['+saudio', f'+spause={BENCH_WAIT//4*MIN_TURN}'], 'stream-audio-silence': ['+saudio', '+ssilence']}
 
 
 # Openfile commands the boot mount of a track-sizes case takes: with the
@@ -493,9 +503,10 @@ def run_case(work, iverilog, vvp, name, folder, cue_name, cue_text, sizes, expec
         if tsz is not None: extra.append(f'+slot97={len(files) - 1}')
         if mode == 'json-sbi99':
             extra += ['+nogetfile', f'+slot99={next(i for i, (p, _) in enumerate(files) if p.endswith(".sbi"))}']
-        if mode in ('json-cue', 'json-052', 'json-sbi99', 'json-slots') and (len(sizes) == 1 or mode in ('json-052', 'json-slots')):
-            # pupdate/Pocket Sync (and 0.5.2's layout): the .bin files in 101, 102, ...
+        if mode in ('json-cue', 'json-052', 'json-sbi99', 'json-slots', 'json-slots4') and (len(sizes) == 1 or mode in ('json-052', 'json-slots', 'json-slots4')):
+            # pupdate/Pocket Sync (and 0.5.2's layout): the .bin files in 101, 102, ... ('json-slots4': only 101-104)
             for k, fn in enumerate(sizes):
+                if mode == 'json-slots4' and k >= 4: break
                 extra.append(f'+slot{101 + k}={next(i for i, (p, _) in enumerate(files) if p.endswith("/" + fn))}')
         if ch:
             extra += ['+cheats', '+cheatcheck=1', f'+slot98={next(i for i, (p, _) in enumerate(files) if p.endswith(".cht"))}']

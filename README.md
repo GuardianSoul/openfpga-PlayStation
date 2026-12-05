@@ -10,6 +10,36 @@ real PlayStation (a PAL SCPH-5502); see [TIMING.md](TIMING.md).
 > [game list](https://guardiansoul.github.io/openfpga-PlayStation/compatibility.html)
 > and vote how your games run.
 
+## What's new in 0.6.2
+
+**New**
+- **Analogizer support:** analog video out (RGBS, RGsB, YPbPr, Y/C, plus RGBHV 31kHz and YPbPr 480p), real
+  PlayStation controllers and memory cards through SNAC, and the GunCon on the link port. See [Analogizer](#analogizer).
+- **Picture Mode:** one setting for Original, Hide Overscan (the default) and Fill Screen.
+- **Boot Mode:** Normal, Fast or Skip Logo in one list.
+- **Six screen filters** in the Pocket's display modes: CRT, Backlit, Reflective, Grayscale, VFD and Pinball.
+- **Mapping: L/R** now offers every combination of L1-L3 and R1-R3.
+
+**Fixed**
+- Pausing to the menu or making a save state could break the CD drive's current command, which could stop CD music
+  partway through a track. This was in 0.6.1 too.
+- Rayman (Japan) no longer freezes after a bad CD read. A sector the drive can't
+  read now plays on as silence instead of stopping with an error.
+- FMVs and music no longer pause after an in-game save: the memory card is written to the SD card once the game stops
+  reading the disc.
+- Making a save state no longer gives the game a sound interrupt it didn't cause, so music and voices that stream
+  from the disc keep in step after saving.
+- The picture no longer shows at the wrong size for a frame when a game changes resolution (Ape Escape's controller
+  screen, FFVII's menus, switching Fill Screen).
+- Rare wrong texture pixels while the GPU is busy are fixed.
+- FMVs: two decoder corner cases now behave like the PlayStation.
+- With the Analogizer, a stray byte on the controller port no longer drops a real controller or memory card.
+
+**Closer to the PlayStation**
+- Timing measured on my PS1 again for DMA, CD commands and drive speed changes, GPU drawing (sprites, rectangles,
+  lines, semi-transparent triangles, PAL), the sound chip's key on/off and interrupts, controller and memory-card
+  bytes, memory access and interrupt entry. The DMA improvements 0.6.1 had to switch off are back on.
+
 ## Setup
 
 You need an Analogue Pocket with the latest firmware, a PlayStation BIOS
@@ -155,20 +185,23 @@ remembers your choices.
 | --- | --- | --- |
 | Restart Game | (press it) | Restarts the console with the disc that is in the drive, like the PlayStation's reset button |
 | Swap Discs | **Disc 1**, Disc 2, Disc 3, Disc 4, Disc 5 | The disc in the drive, for multi-disc games (see [Changing discs](GAMES.md#changing-discs)) |
-| Skip BIOS Logo | On, **Off** | Starts the game without the PlayStation intro |
-| Fast BIOS Boot | **On**, Off | Runs the BIOS's own start-up faster, so games reach the Sony screen about 2 seconds sooner; the Sony screen and every game keep the console's timing |
+| Boot Mode | Normal, **Fast**, Skip Logo | Normal plays the BIOS start-up at the console's speed; Fast runs the BIOS's own start-up faster, so games reach the Sony screen about 2 seconds sooner (the Sony screen and every game keep the console's timing); Skip Logo starts the game without the PlayStation intro |
 | Controller Mode | **Digital**, Analog | The DualShock's mode, switched at once (see [Controls](#controls)) |
-| Turbo Mode | Checkbox, **off** | On removes the console's memory, CPU and DMA wait states and the GPU's fill pacing, so games run faster than on a PlayStation; Off keeps the console's timing |
-| Aspect Ratio | **Original**, Fill Screen | Original shows the console's 4:3 picture; Fill Screen fills the Pocket's whole screen |
-| Deinterlacing | **Bob**, Weave | How high-resolution (480i) screens show: Bob line-doubles each field like a CRT TV; Weave joins the two fields into one picture, sharper when still but with combing when things move |
-| Hide Overscan | **On**, Off | In Original, blacks out the lines at the top and bottom that a TV hides; Fill Screen always crops them |
-| Mapping: L Button | **L1**, L2, L3 | What the Pocket's L sends |
-| Mapping: R Button | **R1**, R2, R3 | What the Pocket's R sends |
+| Turbo Mode | On, **Off** | On removes the console's memory, CPU and DMA wait states and the GPU's fill pacing, so games run faster than on a PlayStation; Off keeps the console's timing |
+| Picture Mode | Original, **Hide Overscan**, Fill Screen | Original shows the console's whole 4:3 picture; Hide Overscan blanks the lines at the top and bottom that a TV hides, still 4:3; Fill Screen crops those lines and fills the Pocket's whole screen |
+| Deinterlacing Method | **Bob**, Weave | How high-resolution (480i) screens show: Bob line-doubles each field like a CRT TV; Weave joins the two fields into one picture, sharper when still but with combing when things move |
+| Analogizer: Video | **Off**, RGBS, RGsB, YPbPr, Y/C NTSC, Y/C PAL, RGBHV 31kHz, YPbPr 480p | Video out through an [Analogizer](#analogizer) |
+| Analogizer: Controllers | **Off**, Port 1, Port 2, All Ports | Which controller ports use real PlayStation controllers through the [Analogizer](#analogizer) |
+| Analogizer: Memory Card | On, **Off** | Uses real memory cards through the [Analogizer](#analogizer) instead of the card file on the SD card |
 | Mapping: D-Pad | **D-Pad**, Face Buttons, Left Analog Stick, Right Analog Stick | What the Pocket's D-Pad sends |
 | Mapping: A/B/X/Y | **Face Buttons**, D-Pad, Left Analog Stick, Right Analog Stick | What the Pocket's A, B, X and Y send |
-| SELECT + L/R | None, L1/R1, **L2/R2**, L3/R3 | What Select held with L or R sends |
-| SELECT + D-Pad | None, D-Pad, Face Buttons, **Left Analog Stick**, Right Analog Stick | What Select held with the D-Pad sends |
-| SELECT + A/B/X/Y | None, Face Buttons, D-Pad, L1/R1, L2/R2, L3/R3, Left Analog Stick, **Right Analog Stick** | What Select held with A, B, X or Y sends (the L and R pairs go on Y and A) |
+| Mapping: L/R | **L: L1 \| R: R1**, and every other combination of L1-L3 and R1-R3 | What the Pocket's L and R send |
+| Select + L/R | None, L1/R1, **L2/R2**, L3/R3 | What Select held with L or R sends |
+| Select + D-Pad | None, D-Pad, Face Buttons, **Left Analog Stick**, Right Analog Stick | What Select held with the D-Pad sends |
+| Select + A/B/X/Y | None, Face Buttons, D-Pad, L1/R1, L2/R2, L3/R3, Left Analog Stick, **Right Analog Stick** | What Select held with A, B, X or Y sends (the L and R pairs go on Y and A) |
+
+Screen filters (CRT, Backlit, Reflective, Grayscale, VFD, Pinball) are in the Pocket's own display mode menu, not
+in Core Settings.
 
 ### Deinterlacing
 
@@ -177,7 +210,7 @@ high-resolution (interlaced, 480i) mode, such as Tekken 3's menus and the
 Sony screen. A TV shows such a picture as two half pictures, called fields,
 one with the odd lines and one with the even lines, one after the other.
 The Pocket's screen isn't interlaced, so the core has to turn the fields
-into whole frames. Deinterlacing picks how:
+into whole frames. Deinterlacing Method picks how:
 
 - **Bob** (default) shows each field on its own as a whole frame, with
   every line doubled, like a CRT TV does. Moving pictures stay clean, and
@@ -188,7 +221,7 @@ into whole frames. Deinterlacing picks how:
   moves between the two fields shows comb-like lines, and some screens
   (such as the Sony screen's fade) can show a thin diagonal line.
 
-Deinterlacing only changes how 480i screens are shown; 240-line games look
+Deinterlacing Method only changes how 480i screens are shown; 240-line games look
 the same either way, and the game itself runs the same. It can be changed
 at any time.
 
@@ -215,16 +248,44 @@ change it before starting one.
 
 ### Other aspect ratios
 
-Aspect Ratio offers Original (4:3) and Fill Screen. For another shape, such
+With Picture Mode set to Original or Hide Overscan the picture is 4:3. For another shape, such
 as 8:7, edit the core's `video.json`:
 
 1. Open `Cores/GuardianSoul.PlayStation/video.json` on the SD card.
 2. In every entry with `"aspect_w": 4` and `"aspect_h": 3`, change the two
    numbers to the shape you want, for example `8` and `7`. Leave the other
    entries alone: they are Fill Screen.
-3. In the core, set Aspect Ratio to Original. It now shows your shape.
+3. In the core, set Picture Mode to Original or Hide Overscan. It now shows your shape.
 
 A core update replaces `video.json`, so make the edit again after updating.
+
+## Analogizer
+
+The core supports RndMnkIII's [Analogizer](https://github.com/RndMnkIII/Analogizer) adapter in the
+cartridge slot. Plug it in before starting the core and set it up under Core Settings; the core doesn't
+read the shared Analogizer settings file that some other cores use.
+
+- **Analogizer: Video** sends the picture to a TV or monitor: RGBS, RGsB, YPbPr, Y/C NTSC or Y/C PAL at
+  15 kHz, or RGBHV 31kHz and YPbPr 480p (every line doubled) for VGA monitors and 31 kHz displays.
+- **Analogizer: Controllers** connects real PlayStation controllers on the adapter's SNAC port: digital
+  pads, DualShock (with rumble), NeGcon, mouse and the Multitap. Ports set to SNAC no longer use the
+  Pocket's own controls.
+- **Analogizer: Memory Card** uses the real memory card or PocketStation in the adapter's card slot. It also works
+  with Controllers set to Off: then you play with the Pocket's controls and only the cards are real.
+- **Multitap**: a Multitap on a SNAC port gives that port four controllers and four card slots (A-D), up
+  to eight players in games that support it with a Multitap on each port. Slots B-D always use the real
+  cards in the tap; Analogizer: Memory Card decides slot A:
+
+  | Analogizer: Memory Card | Slot A | Slots B-D |
+  | --- | --- | --- |
+  | Off | The card file on the SD card | Real cards in the tap |
+  | On | Real card in the tap | Real cards in the tap |
+
+- **GunCon**: the GunCon needs the console's sync signal. The core puts it on the Pocket's link port
+  (pin SO, open drain, only while a GunCon is connected), so you need a cable from the link port's SO and
+  GND to the GunCon's video (yellow) input.
+
+The Multitap and the GunCon haven't been tested on hardware yet; reports are welcome.
 
 ## Memory cards
 
@@ -318,6 +379,8 @@ keeps up with a real console. Turbo Mode removes the remaining waits.
 ## Known issues
 
 - Some games may run slower than on a real console. Turbo Mode helps.
+- GunCon through the Analogizer: in NTSC games the bottom of the screen doesn't register shots (for example Point
+  Blank 3, USA).
 
 ## Building from source
 

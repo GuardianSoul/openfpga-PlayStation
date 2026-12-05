@@ -25,6 +25,7 @@ def main():
     parser.add_argument('--reset',type=int,action='append',default=[],help='Pulse the core reset at this clk1x cycle (up to two; Restart game repro)')
     parser.add_argument('--fastboot',action='store_true',help='Enable upstream read-time BIOS logo skip; original file retained')
     parser.add_argument('--reuse',action='store_true')
+    parser.add_argument('--trace-cd-detail',action='store_true',help='With --trace-devices: also every CD register read and each CD IRQ flag / pending-slot change')
     parser.add_argument('--trace-devices',action='store_true',help='Record CD/DMA/IRQ activity and final main RAM locally')
     parser.add_argument('--expected',type=Path,help='2648-word table for an authored reset diagnostic; otherwise run BIOS mode')
     parser.add_argument('--capture-interval',type=int,default=0,help='Periodically capture primary VRAM and display metadata (cycles)')
@@ -71,7 +72,7 @@ def main():
             ss={'transforms':{'cpu.vhd':pss.cpu_trap_text,'memorymux.vhd':pss.memorymux_exp1_text,'psx_top.vhd':pss.psx_top_text,
                 'irq.vhd':pss.irq_set_text,'dma.vhd':pss.dma_set_text,'timer.vhd':pss.timer_tap_text,'gpu.vhd':pss.gpu_tap_text,
                 'spu.vhd':pss.spu_build_text,'cd_top.vhd':pss.cd_tap_text},'exp1':save_state_exp1_rom(args.save_states)}
-        manifest=prepare(directory/'sources',fast_reset=False,fast_boot=args.fastboot,save_states=ss,overrides=dict(o.split('=',1) for o in args.override));bench=write_bench(directory,args.trace_devices)
+        manifest=prepare(directory/'sources',fast_reset=False,fast_boot=args.fastboot,save_states=ss,overrides=dict(o.split('=',1) for o in args.override));bench=write_bench(directory,args.trace_devices,args.trace_cd_detail)
         for item in reversed(args.extra):
             lib,_,extra=item.rpartition('=');extra=Path(extra);lib=lib or 'work'
             if extra.suffix in ('.vhd','.vhdl'):
@@ -122,7 +123,7 @@ def main():
             from ghdl_verilog import normalize_generated_verilog
             manifest['verilog_normalization']=normalize_generated_verilog(verilog)
             print('Building connected BIOS/disc system.',flush=True)
-            subprocess.run([verilator,'--binary','--timing','-O3','-j','4','-Wno-fatal','--output-split','20000',
+            subprocess.run([verilator,'--binary','--timing','-O3','-j','4','-Wno-fatal','--max-num-width','262144','--output-split','20000',
                 '--top-module','tb_psx_fast','--Mdir',str(directory/'obj'),str(verilog),str(models),*map(str,host_rtls),*[str(Path(e.rpartition('=')[2]).resolve()) for e in args.extra if Path(e.rpartition('=')[2]).suffix in ('.sv','.v')],str(bench)],
                 cwd=directory,stdout=log,stderr=subprocess.STDOUT,timeout=300,check=True)
         build={'preparation':manifest,'trace_devices':args.trace_devices,'apf_loader':args.apf_loader,

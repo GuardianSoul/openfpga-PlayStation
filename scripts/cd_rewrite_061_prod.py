@@ -111,7 +111,7 @@ def transform(text, fw_hex=None, report=None):
     fields.append(('libcryptOn', "'1' when libcryptKey /= x\"0000\" else '0'", 1))
     # only the fields the firmware reads (each one is a glue mux input); CDRW_IN_ALL=1 keeps every field
     if os.environ.get('CDRW_IN_ALL') != '1':
-        fwdir = os.path.join(HERE, '..', 'rtl', 'cd_fw')
+        fwdir = os.environ.get('CDRW_FW_DIR', os.path.join(HERE, '..', 'rtl', 'cd_fw'))   # a pinned tree for old recipes
         src = ''.join(open(os.path.join(fwdir, n)).read() for n in sorted(os.listdir(fwdir))
                       if n.endswith('.s'))
         fields = [x for x in fields if re.search(r'\bIN_' + re.escape(x[0]) + r'\b', src)]
@@ -389,10 +389,11 @@ def transform(text, fw_hex=None, report=None):
         # sources (a staging copy with stale firmware sources once gave fw12's image fw11's IN map: Rc1 white screen)
         import subprocess, tempfile
         with tempfile.TemporaryDirectory() as td:
-            subprocess.run([sys.executable, os.path.join(HERE, 'cd_fw_asm.py'), os.path.join(HERE, '..', 'rtl', 'cd_fw', 'cd_fw.s'),
+            fwdir = os.environ.get('CDRW_FW_DIR', os.path.join(HERE, '..', 'rtl', 'cd_fw'))
+            subprocess.run([sys.executable, os.path.join(HERE, 'cd_fw_asm.py'), os.path.join(fwdir, 'cd_fw.s'),
                             '--hex', os.path.join(td, 'fw.hex'), '--depth', str(len(allw))], check=True, capture_output=True)
             assert [int(l, 16) for l in open(os.path.join(td, 'fw.hex')).read().split()] == allw, \
-                f'{fw_hex} is not the image of {os.path.join(HERE, "..", "rtl", "cd_fw")} (stale firmware sources?)'
+                f'{fw_hex} is not the image of {fwdir} (stale firmware sources?)'
         assert not any(allw[pm_depth:]), 'firmware larger than CDRW_PM_DEPTH'
         words = allw[:pm_depth]
         agg = '(' + ', '.join(f'{i} => x"{w:05x}"' for i, w in enumerate(words) if w) + ', others => (others => \'0\'))'

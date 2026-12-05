@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from prepare_pocket_cd_cdc import CD_TABLE_SHA, preserve_sync_flops, preserve_menu_flops
+from prepare_pocket_cd_cdc import TABLE_SOURCES, preserve_sync_flops, preserve_menu_flops
 from prepare_resource_targets import digest
 from psx_disc_host import metadata_words, multitrack_metadata_words
 from run_cd_menu_cdc import delayed_stream, menu_bench, once
@@ -61,7 +61,7 @@ def main():
     protected = {str(p): digest(p) for p in [stream, menu, bench, *dependencies, Path(__file__),
         ROOT / 'scripts/run_cd_menu_cdc.py', ROOT / 'scripts/prepare_pocket_cd_cdc.py',
         ROOT / 'scripts/psx_disc_host.py']}
-    if digest(stream) != CD_TABLE_SHA:
+    if digest(stream) not in TABLE_SOURCES:
         raise ValueError('Expected reviewed table-capable stream')
     for name, size in [('meta-a.hex', 8040), ('meta-b.hex', 9),
                         ('meta-a2.hex', 30), ('meta-big.hex', 12)]:

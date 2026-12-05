@@ -90,9 +90,11 @@ if {$native_corners} {
     set video [get_clocks {*video_pll*OUTPUT_COUNTER*divclk}]
     set audio [get_clocks {*audio_pll*OUTPUT_COUNTER*divclk}]
     set native [get_keepers {*|psx_core_memory:native_memory|*}]
-    if {[get_collection_size $cpu]!=3 || [get_collection_size $video]!=2 ||
+    # cpu_pll: clk1x, clk2x, clk3x and, since the SDRAM clock-phase output, a phase-shifted clk3x (general[3]);
+    # older trees have three
+    if {[get_collection_size $cpu] ni {3 4} || [get_collection_size $video]!=2 ||
         [get_collection_size $audio]!=1 || [get_collection_size $native]<50} {
-        error "Unexpected Native integrated clock/memory geometry"
+        error "Unexpected Native integrated clock/memory geometry: cpu_pll [get_collection_size $cpu] video_pll [get_collection_size $video] audio_pll [get_collection_size $audio] native keepers [get_collection_size $native]"
     }
     set input_pins [get_ports -nowarn {dram_dq[*] cram0_dq[*] cram1_dq[*] cram0_wait cram1_wait}]
     set output_pins [get_ports -nowarn {dram_a[*] dram_ba[*] dram_dqm[*] dram_dq[*] dram_we_n dram_ras_n dram_cas_n dram_cke cram0_a[*] cram0_dq[*] cram0_adv_n cram0_cre cram0_ce0_n cram0_ce1_n cram0_oe_n cram0_we_n cram0_ub_n cram0_lb_n cram1_a[*] cram1_dq[*] cram1_adv_n cram1_cre cram1_ce0_n cram1_ce1_n cram1_oe_n cram1_we_n cram1_ub_n cram1_lb_n}]

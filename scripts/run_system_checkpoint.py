@@ -12,10 +12,25 @@ from prepare_resource_targets import digest
 from prepare_system_verilator import prepare
 from psx_disc_host import DiscHost
 from reference_cpu_gte_program import write_program
+from run_release_hwcompare import readmem_images
 from system_checkpoint_bench import write_bench
 from tool_paths import ROOT, find_tool
 
 MAX_CYCLES = (2**64 - 1) // 29_525_100 - 1
+
+
+def readmem_hashes(executable):
+    hashes = {}
+    for image in readmem_images(executable):
+        if not image.is_file():
+            raise ValueError(f'Checkpoint ROM image required by the model is missing: {image}')
+        hashes[str(image)] = digest(image)
+    return hashes
+
+
+def missing_readmem_warning(log_path):
+    with log_path.open(errors='replace') as log:
+        return next((line.rstrip() for line in log if '$readmem file not found' in line), None)
 
 
 def build(directory, fast_reset, fast_boot, reuse, no_disc_lid_closed=False):
@@ -136,6 +151,9 @@ def main():
     fixed = {'boot_sha256': digest(boot), 'expected_sha256': digest(expected),
              'executable_sha256': digest(executable),
              'build_manifest_sha256': digest(build_dir / 'build-manifest.json')}
+    memory_images = readmem_hashes(executable)
+    if memory_images:
+        fixed['readmem_sha256'] = memory_images
     disc = None
     if args.cue:
         with DiscHost(args.cue) as host:
@@ -150,6 +168,7 @@ def main():
         if args.max_cycles <= resume_cycle or (args.checkpoint_at and args.checkpoint_at <= resume_cycle):
             parser.error('Resume and checkpoint bounds must advance beyond the saved cycle')
     protected = dict(built['protected_sha256'])
+    protected.update(memory_images)
     protected.update({str(boot): digest(boot), str(expected): digest(expected)})
     protected[str(build_dir / 'build-manifest.json')] = fixed['build_manifest_sha256']
     for path in (args.bios, args.cue, args.restore):
@@ -171,12 +190,15 @@ def main():
     print('Running serializable connected PSX model.', flush=True)
     start = time.monotonic()
     timed_out = False
-    with (directory / 'run.log').open('w') as log:
+    log_path = directory / 'run.log'
+    with log_path.open('w') as log:
         try:
             code = subprocess.run(command, cwd=directory, stdout=log, stderr=subprocess.STDOUT,
                                   timeout=args.timeout).returncode
         except subprocess.TimeoutExpired:
             timed_out, code = True, None
+    if warning := missing_readmem_warning(log_path):
+        raise SystemExit(f'Checkpoint run has an unloaded memory image: {warning}')
     identity = all(digest(Path(path)) == sha for path, sha in protected.items())
     segment_path = directory / 'segment.json'
     segment = json.loads(segment_path.read_text()) if segment_path.exists() else {}

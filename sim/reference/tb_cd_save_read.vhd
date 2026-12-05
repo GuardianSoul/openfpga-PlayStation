@@ -39,6 +39,9 @@ entity tb_cd_save_read is
             TOUT : integer := 10000000;     -- case 10: the game's time-out before it asks again
             RECOV : integer := 1;           -- case 10: 0 waits only; 1 Setloc + ReadN; 2 Pause, Setloc + ReadN; 3 Init, Setmode, Setloc + ReadN
             NOSAVE : integer := 0;          -- 1: no save and no load (the drive's own behaviour, the reference)
+            HERR : integer := 0;            -- 1: while the Pocket serves nothing, each fetch ends with the error acknowledge
+                                            -- after HERR_DLY clocks (the stream's give-up round, cd-fetch-err; CD timing 2026-12-03)
+            HERR_DLY : integer := 3000000;
             FAULT : integer := 0);
 end entity;
 
@@ -62,6 +65,7 @@ architecture sim of tb_cd_save_read is
    signal served, last_served : integer := 0;
    signal host_stall : std_logic := '0';
    signal irq_latch, irq_clear, irq_clear_seen : std_logic := '0';
+   signal herrs : integer := 0;   -- HERR: error answers the host gave
 begin
    clk1x <= not clk1x after 14765 ps when not done;
 
@@ -121,7 +125,15 @@ begin
       meta_done <= '1';
       loop
          wait until falling_edge(clk1x);
-         if cd_hps_req = '1' and cd_hps_ack = '0' and host_stall = '0' then
+         if cd_hps_req = '1' and cd_hps_ack = '0' and host_stall = '1' and HERR = 1 then
+            for i in 1 to HERR_DLY loop wait until falling_edge(clk1x); exit when cd_hps_req = '0' or host_stall = '0'; end loop;
+            if cd_hps_req = '1' and host_stall = '1' then
+               report "HOSTERR lba " & integer'image(to_integer(unsigned(cd_hps_lba(19 downto 0)))) severity note;
+               cd_hps_ack <= '1'; wait until falling_edge(clk1x); cd_hps_ack <= '0';
+               herrs <= herrs + 1;
+               wait until falling_edge(clk1x); wait until falling_edge(clk1x);
+            end if;
+         elsif cd_hps_req = '1' and cd_hps_ack = '0' and host_stall = '0' then
             lba := to_integer(unsigned(cd_hps_lba(19 downto 0)));
             for i in 1 to 1500 loop wait until falling_edge(clk1x); end loop;
             cd_hps_ack <= '1';
@@ -185,7 +197,7 @@ begin
          if k = 1 then
             got_int1 := got_int1 + 1;
             if want >= 0 and tap_lba /= want then wrong := wrong + 1; end if;
-            last_int1 := tap_lba; want := tap_lba + 1;
+            last_int1 := tap_lba; if want /= -3 then want := tap_lba + 1; end if;   -- -3: CD-DA reports, no data sector
          end if;
          for i in 0 to 7 loop rd(1, d); end loop;
          wr(0, 1); wr(3, 31); wr(0, 0);
@@ -261,7 +273,7 @@ begin
       end procedure;
       procedure verdict(name : string) is
       begin
-         report "SAVEREAD " & name & " case=" & integer'image(CASE_N) & " routine=" & integer'image(ROUTINE)
+         report "SAVEREAD " & name & " case=" & integer'image(CASE_N) & " routine=" & integer'image(ROUTINE) & " herrs=" & integer'image(herrs)
             & " delay=" & integer'image(DELAY) & " stall=" & integer'image(STALL) & " fault=" & integer'image(FAULT)
             & " retries=" & integer'image(retries) & " s_stat=" & integer'image(s_stat) & " s_lba=" & integer'image(s_lba)
             & " s_flags=" & integer'image(s_flags) & " int1_before=" & integer'image(got_int1)
@@ -305,6 +317,13 @@ begin
                g_cmd(16#06#); g_int(kind, 4000000);
                g_int(kind, 40000000); g_int(kind, 4000000); g_int(kind, 4000000);
                if CASE_N = 3 or STALL = 1 then host_stall <= '1'; end if;
+            when 11 =>                                   -- CD-DA Play (MODE with CDDA + Report), three reports in, then the
+                                                         -- stream silent (its tries running) across the save
+               want := -3;                               -- reports carry no data sector to compare
+               bcd3(TARGET); g_cmd(16#02#); g_int(kind, 4000000);
+               g_cmd(16#03#); g_int(kind, 4000000);
+               g_int(kind, 40000000); g_int(kind, 8000000); g_int(kind, 8000000);
+               if STALL = 1 then host_stall <= '1'; end if;
             when 4 | 7 =>                                -- Setloc acked, ReadN not sent yet (7: sent at retry 5)
                bcd3(TARGET); g_cmd(16#02#); g_int(kind, 4000000);
                after_read := 1;

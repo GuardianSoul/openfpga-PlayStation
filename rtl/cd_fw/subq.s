@@ -7,12 +7,12 @@ subq_sector:
     addi r4, r4, 2
     in r5, IN_libcryptKey
     if r5 != 0
-        li r6, lc_tab
+        li r6, M_LCTAB
         li r7, 15
 .lc_lp:
         btst r5, 15
         beq .lc_next
-        ldt r1, [r6+0]
+        ld r1, [r6+0]
         if r4 == r1
             ret
         endif
@@ -28,9 +28,9 @@ subq_sector:
         beq .lc_lp
     endif
     b subq_calc
-lc_tab:                                      ; key bit 15 .. 0: first sector of each pair (+2 already applied)
-    .word 14105, 14231, 14485, 14579, 14649, 14899, 15056, 15130
-    .word 15242, 15312, 15378, 15628, 15919, 16031, 16101, 16167
+; LibCrypt pairs, key bit 15 .. 0: first sector of each pair (+2 already applied)
+    .dmem M_LCTAB, 14105, 14231, 14485, 14579, 14649, 14899, 15056, 15130
+    .dmem M_LCTAB + 8, 15242, 15312, 15378, 15628, 15919, 16031, 16101, 16167
 
 ; Q for sector r4 -> nextSubdata(0..11) (ports and shadow)
 subq_calc:
@@ -55,7 +55,7 @@ subq_calc:
     beq .sq_pos
     li r15, 0
     li r3, 0xFFFFFFFF
-    xor r1, r1, r3                           ; PREGAP - t - 1
+    sub r1, r3, r1                           ; PREGAP - t - 1 (all ones - t = not t)
 .sq_pos:
     st [r7+2], r15
     out P_nextSubdata2, r15

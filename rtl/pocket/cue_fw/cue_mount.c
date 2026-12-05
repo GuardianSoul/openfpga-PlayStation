@@ -114,6 +114,21 @@ static u32 lead;                   // sectors before track 1's INDEX 01 in the f
 static u32 flags, nfiles, ntracks, total, open_file, dirlen, pick, cue_size, bin, nphys;
 static u32 rd = FILE_SLOT;         // where file k is read: FILE_SLOT, or (DISC_SLOT) a game JSON's slot 101 + k
 static u32 json;                   // the cue came from a game JSON (its .bin is in DISC_SLOT)
+#ifdef CUE_DIRECT
+// cue-direct (release062 area061_cue_direct.py): when a mount reads its files by path (rd == FILE_SLOT: a picked cue,
+// or a game JSON that names only the cue, as make_pocket_instances writes for more files than the core declares),
+// file 0 (Track 01) is opened once into TABLE_SLOT (102: declared; in this mode the track table comes from
+// table_word, so no APF read uses it; 101 cannot: a picked disc's or a game JSON's .bin is loaded there) and stays
+// there; the other files share FILE_SLOT as before. A switch between an audio track's file and Track 01 then no longer reopens Track 01
+// (Rayman (Japan)'s intro skip: an open plus a slow first read at a far offset of a fresh 100 MB file). dmask: file 0
+// lives in 102 (set when the mount ends); held0: 102 holds it now (cleared by a read error, as open_file).
+static u32 dmask, held0, dok;   // dok: the mount's first probe failed (or no JSON): no file of the JSON is in 101-104
+#define OPEN_SLOT slot
+#define DIRECT(k) (dmask && !(fseg[k] >> 24))
+#define RSLOT(k) (rd == FILE_SLOT ? (DIRECT(k) ? TABLE_SLOT : FILE_SLOT) : DISC_SLOT + (fseg[k] >> 24))
+#else
+#define OPEN_SLOT FILE_SLOT
+#endif
 static u32 cbase, clen, cpos;      // read window: cue bytes [cbase, cbase+clen); next byte
 static int c;                      // the byte being parsed, -1 at the end
 
@@ -402,13 +417,19 @@ NOINLINE static int parse(void) {
 __attribute__((minsize)) NOINLINE static u32 open(u32 k) {
     u32 off = fname[k] & 0xffff, len = fname[k] >> 16 & 0xff, at = off & 3, err;
     if (rd == DISC_SLOT) { open_file = k; return 0; }
+#ifdef CUE_DIRECT
+    u32 slot = FILE_SLOT;
+    if (DIRECT(k)) { if (held0) return 0; slot = TABLE_SLOT; }   // Track 01 into 102; FILE_SLOT keeps what it holds
+    else open_file = NONE;
+#else
     open_file = NONE;
+#endif
     if (dirlen + len > 255) return 1;
     clen = 0;
     if ((err = cmd(K_READ, pick, off & ~3u, (len + at + 3) & ~3u))) return err;
     for (u32 i = 0; i < len; i++) { u32 x = CHUNK[at + i]; PATH[dirlen + i] = x == '\\' ? '/' : x; }
     PATH[dirlen + len] = 0;
-    err = opn(FILE_SLOT);
+    err = opn(OPEN_SLOT);
     // A one-file cue whose .bin was renamed along with it: "<cue name>.bin".
     if (err && nphys == 1 && fb) {
         u32 i = 0;
@@ -416,12 +437,15 @@ __attribute__((minsize)) NOINLINE static u32 open(u32 k) {
         for (u32 m = 0; m < nmarks; m++) PATH[marks[m]] = fb;
         if (i > 4 && PATH[i - 4] == '.') {
             PATH[i - 3] = 'b'; PATH[i - 2] = 'i'; PATH[i - 1] = 'n'; PATH[i] = 0;
-            err = opn(FILE_SLOT);
+            err = opn(OPEN_SLOT);
         }
     }
     if (err > 1 && err < 5) again = 1;   // launch-retry-bounded: a track that does not open may be a waking card
     IO[W_CLR] = CLR_MENU;
     if (err) return err;
+#ifdef CUE_DIRECT
+    if (slot == TABLE_SLOT) { held0 = 1; return 0; }
+#endif
     open_file = k;
     return 0;
 }
@@ -635,8 +659,19 @@ static void cue(u32 slot, u32 size, int mode) {
     // loaded them, so file k is read from slot 101 + k with no path to
     // resolve (re-opening by the cue's folder failed on hardware).
     rd = DISC_SLOT;
+#ifdef CUE_DIRECT
+    // Once a file has no slot the mount reads by path: later probes (unlisted slots answer "slot not defined",
+    // 101-119 for Rayman (Japan)'s game JSON, ~40 ms each) can only confirm it, so they stop. dmask stays 0 for the
+    // rest of the mount (sizes measured as before) and is set at its end.
+    // Direct only when the first probe fails (a JSON naming only the cue, as make_pocket_instances writes for many
+    // files) or there is no JSON: a JSON that binds tracks to 101+ (a cold card failing a later probe) keeps 102.
+    dmask = held0 = 0;
+    for (u32 k = 0; k < nfiles && rd == DISC_SLOT; k++)
+        if (!json || fseg[k] >> 24 >= 19 || cmd(K_READ, DISC_SLOT + (fseg[k] >> 24), 0, 4)) { rd = FILE_SLOT; dok = !k; }
+#else
     for (u32 k = 0; k < nfiles; k++)
         if (!json || fseg[k] >> 24 >= 19 || cmd(K_READ, DISC_SLOT + (fseg[k] >> 24), 0, 4)) rd = FILE_SLOT;
+#endif
     // A first file holding track 1's pregap (INDEX 01 past its start, as
     // some rippers write): the disc starts at INDEX 01.
     lead = ti1[0] & 0xfffff;
@@ -696,6 +731,9 @@ static void cue(u32 slot, u32 size, int mode) {
     }
     u32 bytes = sectors_to_bytes(total);
     IO[W_DISC] = bytes;
+#ifdef CUE_DIRECT
+    if ((dmask = rd == FILE_SLOT && dok)) open_file = NONE;   // the size pass left file 0 in FILE_SLOT: read it from 102 now
+#endif
     setf((flags & ~F_FAILED) | F_MOUNTED | F_VDISC | F_VTABLE | (mode == M_LAUNCH ? F_ALLC : 0));
     if (mode == M_PICK) IO[W_UPD] = bytes;
 }
@@ -825,9 +863,25 @@ static void menu_disc(u32 k) {
 static u32 fails;
 static void serve(u32 final) {
     u32 il = IO[R_STATUS], id = il >> 10 & 0x1ff, len = il >> 19 & 0xfff, off = IO[R_UOFF] & 0x7fffffffu, err = 0;
+#ifdef CUE_GENTABLE
+    // cd-stream-gentable (the release's one-file stream, release062 area061_cd_stream_gentable.py): outside a cue its
+    // track table request carries the disc's end LBA (offset = end x 2,352) and asks for the slot's 1,600-byte file
+    // (length 1,600) or, with none, the generated single-track table (1,604: the words the stream used to generate,
+    // table_word with one data track). A file that still fails at the end is generated too.
+    u32 tab = 0, end = 0;
+    if (is_disc(id - 1)) {
+        if (flags & F_MOUNTED) tab = 1;
+        else {
+            end = __udivsi3(off, 2352);
+            if (len != 1604) err = cmd(K_READ | K_USEU, id, 0, 1600);
+        }
+    } else
+#else
     if ((flags & F_MOUNTED) && is_disc(id - 1)) {
         for (u32 w = 0; w < 400; w++) INJ[w] = table_word(w);
-    } else if ((flags & F_MOUNTED) && is_disc(id)) {
+    } else
+#endif
+    if ((flags & F_MOUNTED) && is_disc(id)) {
         u32 k = 0;
         while (k + 1 < nfiles && off >= sectors_to_bytes(fsec[k + 1] - (fname[k + 1] >> 24))) k++;
         if (off < sectors_to_bytes(fsec[k])) {
@@ -836,17 +890,40 @@ static void serve(u32 final) {
             len = 0; err = 2;                                // past the disc: no file to ask
         } else {
             if (open_file != k) err = open(k);
+#ifdef CUE_DIRECT
+            if (!err) err = cmd(K_READ | K_USEU, RSLOT(k),
+                                off - sectors_to_bytes(fsec[k] - (k ? 0 : lead) - (fseg[k] & 0xffffff)), len);
+#else
             if (!err) err = cmd(K_READ | K_USEU, rd == FILE_SLOT ? rd : rd + (fseg[k] >> 24),
                                 off - sectors_to_bytes(fsec[k] - (k ? 0 : lead) - (fseg[k] & 0xffffff)), len);
+#endif
         }
     } else {
         err = cmd(K_READ | K_USEU, bin && is_disc(id) ? bin_slot : id, off, len);
     }
     if (err && !final && ++fails < SERVE_TRIES) {   // cd-fetch-err: bounded (a past-the-disc read too: the stream never sends one)
         open_file = NONE;                                // card writes can leave the handle stale: open again
+#ifdef CUE_DIRECT
+        held0 = 0;
+#endif
         for (u32 n = retry_wait >> 2; n; n--) __asm__ volatile("");
         return;
     }
+#ifdef CUE_GENTABLE
+    if (end && (err || len == 1604)) {   // table_word's words for one data track ending at end; no cue state touched
+        for (u32 w = 0; w < 400; w++) INJ[w] = w == 0 ? 0x101 : w == 1 ? end : w == 2 ? msf(end) : w == 5 ? end - 1 : w == 6 ? 2 : 0;
+        err = 0;
+    } else if (tab) for (u32 w = 0; w < 400; w++) INJ[w] = table_word(w);
+#endif
+#ifdef CUE_AUDIO_SILENCE
+    // cd-fetch-split (release062 area061_cd_fetch_split.py): a CD-DA sector the Pocket cannot serve plays as silence,
+    // as a drive's error concealment does; Play goes on instead of ending in INT5 (cd-fetch-err stays for data).
+    if (err && (flags & F_MOUNTED) && is_disc(id) && off < sectors_to_bytes(total)) {
+        u32 a = 0;
+        for (u32 r = 0; r < ntracks; r++) if (off >= sectors_to_bytes(tstart[r])) a = ti1[r] >> 31;
+        if (a) { for (u32 w = 0; w < len >> 2; w++) INJ[w] = 0; err = 0; }
+    }
+#endif
     fails = 0;                                           // the request stays the same until W_DONE
     IO[W_DONE] = err;
 }
@@ -893,6 +970,8 @@ NOINLINE static void load_cheats(void) {
     }
 }
 
+#if !defined(CUE_GENTABLE) && !defined(CUE_NO_CHEATS)   // CUE_GENTABLE / CUE_NO_CHEATS builds are for psx_cue_mount
+                                                         // CHEATS=0: R_CHEAT's CH_ON reads 0, nothing applies codes
 // One main RAM access (byte, else halfword); a read's value.
 NOINLINE static u32 ram(u32 a, u32 rnw, u32 byte, u32 v) {
     IO[W_IDLEN] = (a & 0x1ff) | ((a >> 9 & 0xfff) | rnw << 12) << 16;
@@ -939,6 +1018,7 @@ NOINLINE static void apply_cheats(void) {
         }
     }
 }
+#endif
 
 void main(void) {
     nfiles = ntracks = total = dirlen = cue_size = bin = cur = ncheat = 0;
@@ -951,7 +1031,11 @@ void main(void) {
         if (!(s & (ST_BOOT | ST_UPD | ST_MENU))) {
             if (ncheat) {
                 u32 cs = IO[R_CHEAT], v = cs >> 30 & 1;
+#if !defined(CUE_GENTABLE) && !defined(CUE_NO_CHEATS)
                 if (v != vbl_seen) { vbl_seen = v; if (cs & CH_ON) apply_cheats(); }
+#else
+                if (v != vbl_seen) { vbl_seen = v; }
+#endif
             }
             continue;
         }

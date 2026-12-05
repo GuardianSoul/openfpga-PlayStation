@@ -16,7 +16,8 @@ entity tb_cd_lockstep is
             METADATA : string := "metadata.hex"; FASTCD_IN : integer := 0;
             PAUSE_READ : integer := 0;   -- 1: also Pause mid-sector while reading or playing
             SUBCHANNEL_READS : integer := 0;
-            SEEK_SPEED : integer := 0);   -- 1: also speed switches, far seeks (seek clamp) and Init during a seek
+            SEEK_SPEED : integer := 0;   -- 1: also speed switches, far seeks (seek clamp) and Init during a seek
+            NO_CE_GAPS : integer := 0);   -- 1: ce stays 1 (a change that is exact only while ce = 1)
 end entity;
 
 architecture sim of tb_cd_lockstep is
@@ -134,7 +135,7 @@ begin
          else
             uniform(s1, s2, r);
             -- the core only drops ce for pauses: rare, short or long
-            if r < 1.0 / 400000.0 then gap := 1 + integer(r * 400000.0 * 3000.0); ce <= '0'; else ce <= '1'; end if;
+            if NO_CE_GAPS = 0 and r < 1.0 / 400000.0 then gap := 1 + integer(r * 400000.0 * 3000.0); ce <= '0'; else ce <= '1'; end if;
          end if;
       end if;
    end process;

@@ -117,6 +117,14 @@ module tb_cue_mount;
     // must ask again after a pause (+spause=N clocks at least) and the stream must see no error.
     integer serr=0, sopen=0, sstall=0, spause=0, in_stream=0, s_failed=0, s_open_failed=0, s_stalled=0;
     reg giveup_wait=0; integer s_giveups=0;   // +sgiveup
+    // +saudio (CD timing 2026-12-03, release062 cd_fetch_split): every stream read of a sector in an audio track fails
+    // (APF error 2, for good). +ssilence (CUE_AUDIO_SILENCE firmware): it must come back with no error and a zero
+    // sector; without it, with its error after the tries. s_audio counts the sectors checked.
+    reg sfail_now=0, saudio=0, ssil=0; integer s_audio=0, ar;
+    function automatic is_audio(input integer s);
+        integer r; begin is_audio=0; for(r=0;r<(table_exp[0]&255);r=r+1) if(s+150>=table_exp[4+4*r]) is_audio=table_exp[6+4*r][16]; end
+    endfunction
+    reg slong=0;   // the past-the-end read: the firmware's tries (cd-fetch-err), not one answer
     // +sstale=N: a card write invalidates the open track files at the stream's Nth sector read: from
     // then every read in the stream's window answers error 2 until a track file is opened again
     // (drive-state.md; the firmware must reopen, not ask the same handle for ever).
@@ -240,6 +248,7 @@ module tb_cue_mount;
             if(in_stream && kind==0 && d_bridge[31:13]==19'h12000 && d_error==0) begin
                 if(sstall!=0 && !s_stalled) begin s_stalled=1; repeat(sstall) @(negedge clk); end
                 if(s_failed<serr) begin d_error=2; s_failed=s_failed+1; s_fail_at=$time; end
+                if(sfail_now) begin d_error=2; s_fail_at=$time; end
             end
             if(in_stream && kind==0 && d_bridge[31:13]==19'h12000 && d_error==0) begin
                 s_reads=s_reads+1;
@@ -273,7 +282,7 @@ module tb_cue_mount;
             while(!u_ready) @(negedge clk);
             @(negedge clk); u_read=0;
             if(u_done) fail("done still high after accept");
-            tries=0; while(!u_done && tries<(sdrop!=0 ? 100*STREAM_LIMIT : STREAM_LIMIT)) begin @(negedge clk); tries=tries+1; end
+            tries=0; while(!u_done && tries<(sdrop!=0 || slong ? 100*STREAM_LIMIT : STREAM_LIMIT)) begin @(negedge clk); tries=tries+1; end
             if(!u_done) begin $fatal(1,"stream read timed out (bench limit)"); end
         end
     endtask
@@ -305,6 +314,16 @@ module tb_cue_mount;
             // Sectors, including every file boundary (out of order: reopens).
             for(mk=0;mk<BOUND_COUNT;mk=mk+1) if(bounds[mk]!==32'hffffffff) begin
                 sec=bounds[mk];
+                if(saudio && is_audio(sec)) begin
+                    sfail_now=1; stream_read(dslot,sec*2352,32'h24000000,2352); sfail_now=0; s_audio=s_audio+1;
+                    if(ssil) begin
+                        if(u_error!=0) fail("an audio sector the Pocket cannot read was not answered with silence");
+                        for(mi=0;mi<588;mi=mi+1) if(cap[mi]!==32'd0) begin fail("audio give-up: not a zero sector"); mi=588; end
+                    end else begin
+                        if(u_error==0) fail("an audio sector failing past the bound was not given up");
+                        repeat(spause) @(negedge clk);   // the game's next command (after INT5) comes later
+                    end
+                end else begin
                 stream_read(dslot,sec*2352,32'h24000000,2352);
                 // +sgiveup (with +serr above the firmware's 10 tries): the first sector read is given
                 // up with its error (cd-fetch-err), and asking again then reads it.
@@ -316,12 +335,35 @@ module tb_cue_mount;
                     for(mj=0;mj<4;mj=mj+1) mw[8*mj+:8]=image[($test$plusargs("real_files") ? mk : sec)*2352+4*mi+mj];
                     if(cap[mi]!==mw) begin $display("sector %0d word %0d: got %08x want %08x",sec,mi,cap[mi],mw); fail("sector data"); mi=588; end
                 end
+                end   // +saudio else
             end
-            // Past the end: an APF error comes back.
-            stream_read(dslot,nsec*2352,32'h24000000,2352);
+            // Past the end: an APF error comes back. Since cd-fetch-err the firmware tries it SERVE_TRIES
+            // times like any failing read (the stream itself never sends one), each try searching the disc's
+            // files, so a many-file disc (json-tsz72: 72) gets the long limit.
+            slong=1; stream_read(dslot,nsec*2352,32'h24000000,2352); slong=0;
             if(u_error==0) fail("read past the disc succeeded");
         end
     endtask
+
+    // +gentable (CUE_GENTABLE firmware, release062 area061_cd_stream_gentable.py): the one-file stream's
+    // table request outside a cue (length 1,604, offset = end LBA x 2,352) gets table_word's words for one data
+    // track: 0x101, end, end MM:SS, 0, 0, end - 1, 00:02, then zeros.
+    function automatic [31:0] gt_msf(input integer v);
+        integer m, sc; begin m=v/4500; sc=v/75%60; gt_msf={16'b0,4'(m/10),4'(m%10),4'(sc/10),4'(sc%10)}; end
+    endfunction
+    task gt_check(input [15:0] id, input integer e);
+        reg [31:0] want;
+        begin
+            stream_read(id,e*2352,32'h24001000,1604);
+            if(u_error!=0) fail("generated table: error");
+            for(mi=0;mi<400;mi=mi+1) begin
+                want=mi==0 ? 32'h101 : mi==1 ? e : mi==2 ? gt_msf(e) : mi==5 ? e-1 : mi==6 ? 32'd2 : 32'd0;
+                if(cap[1024+mi]!==want) begin $display("generated table %0d word %0d: got %08x want %08x",id,mi,cap[1024+mi],want); fail("generated table word"); mi=400; end
+            end
+            gt_checks=gt_checks+1;
+        end
+    endtask
+    integer gt_checks=0;
 
     initial begin
         if(!$value$plusargs("base=%s",base)) $fatal(1,"no +base");
@@ -354,6 +396,7 @@ module tb_cue_mount;
         if(!$value$plusargs("mountlimit=%d",mount_lim)) mount_lim=MOUNT_LIMIT;
         if(!$value$plusargs("serr=%d",serr)) serr=0;
         giveup_wait=$test$plusargs("sgiveup");
+        saudio=$test$plusargs("saudio"); ssil=$test$plusargs("ssilence");
         if(!$value$plusargs("sstale=%d",sstale)) sstale=0;
         if(!$value$plusargs("sdrop=%d",sdrop)) sdrop=0;
         if(!$value$plusargs("sopen=%d",sopen)) sopen=0;
@@ -433,6 +476,8 @@ module tb_cue_mount;
             if(got_size!=0 || !mount_failed || cue_mounted) fail("bad cue was mounted");
         end else if(expect_bin) begin
             if(got_size!=fs_meta[2*picked+1] || cue_mounted) fail("plain image not passed through");
+            if($test$plusargs("gentable")) begin gt_check(102,150+got_size/2352); gt_check(202,449999); gt_check(302,151);
+                $display("gentable: %0d tables checked",gt_checks); end
             if(launch && (!dut.view_disc || dut.view_table)) fail("launch bin not mounted");
             // Reads pass through unchanged.
             stream_read(101,2352,32'h24000000,2352);
@@ -467,22 +512,29 @@ module tb_cue_mount;
             end
             if($test$plusargs("smenu")) begin
                 // A Swap Discs value for a disc the game does not have arrives while the stream's
-                // reads fail (the Pocket busy with a Memory): the read must not end with filler; it is
-                // answered with the right data once APF reads again; the absent disc is reported and
-                // the lookups are released (drive-state.md).
-                serr=1000000; s_failed=0;
+                // reads fail (the Pocket busy with a Memory): the read must not end with filler. Since
+                // cd-fetch-err a read that keeps failing is given up with its error after the firmware's
+                // SERVE_TRIES (10) tries, menu Disc or not (the stream answers no sector, cd_top INT5; the
+                // game reads again), so the read either survives to the data or ends with an error after
+                // those tries; the game's next read gets the right data once APF reads again; the absent
+                // disc is reported and the lookups are released (drive-state.md).
+                serr=1000000; s_failed=0; mi=-1;
                 fork
-                    begin stream_read(101,bounds[0]*2352,32'h24000000,2352); end
+                    begin stream_read(101,bounds[0]*2352,32'h24000000,2352); mi=s_failed; end
                     begin
                         repeat(300000) @(negedge clk);
                         if(u_done) fail("the failing read ended before the Pocket answered");
                         disc_setting=1;   // Disc 2: slot 201, not in the game file
                         repeat(1500000) @(negedge clk);
-                        if(u_done) fail("the failing read ended (filler) while a menu Disc was handled");
                         serr=s_failed;    // APF reads again
                     end
                 join
-                if(u_error!=0) fail("filler: the read ended with an error");
+                if(u_error!=0) begin
+                    if(mi<10) fail("the failing read was given up before the firmware's tries");
+                    $display("stream: the failing read was given up after %0d tries (cd-fetch-err)",mi);
+                    stream_read(101,bounds[0]*2352,32'h24000000,2352);   // the game's next read
+                    if(u_error!=0) fail("the read after the give-up failed");
+                end
                 for(mi=0;mi<588;mi=mi+1) begin
                     for(mj=0;mj<4;mj=mj+1) mw[8*mj+:8]=image[bounds[0]*2352+4*mi+mj];
                     if(cap[mi]!==mw) begin fail("sector data after the gap"); mi=588; end

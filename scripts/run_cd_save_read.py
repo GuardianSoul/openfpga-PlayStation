@@ -28,8 +28,9 @@ CASES = {0: 'SeekL complete, then ReadN: no sector yet', 1: 'Setloc + ReadN: no 
          5: 'SeekL complete, ReadN, first sector request not served',
          6: 'reading, Pause complete (game sends ReadN after the load)',
          7: 'Setloc acked, the game sends ReadN at the save\'s 5th retry',
-         8: 'reading, save, drive frozen with the Pocket silent (FREEZE clocks), the game goes on (no load)', 9: 'state given (hardware state replay)'}
-KEYS = ('GAP', 'TOUT', 'RECOV', 'FREEZE', 'DELAY', 'STALL', 'LSTALL', 'TARGET', 'MODE', 'SSTAT', 'SMODE', 'SLBA', 'SFLAGS', 'NOSAVE', 'FAULT', 'RESTORE')
+         8: 'reading, save, drive frozen with the Pocket silent (FREEZE clocks), the game goes on (no load)', 9: 'state given (hardware state replay)',
+         11: 'CD-DA Play with reports (MODE 5, TARGET in Track 2), the stream silent from three reports in until the save ends'}
+KEYS = ('HERR', 'HERR_DLY', 'GAP', 'TOUT', 'RECOV', 'FREEZE', 'DELAY', 'STALL', 'LSTALL', 'TARGET', 'MODE', 'SSTAT', 'SMODE', 'SLBA', 'SFLAGS', 'NOSAVE', 'FAULT', 'RESTORE')
 
 
 def main():
@@ -56,7 +57,9 @@ def sim_cd_top(text):
                      ('std_logic_vector(to_unsigned(positionInIndex, 20))', 'std_logic_vector(to_signed(positionInIndex, 20))'),
                      ('goutput : if 1 = 1 generate', 'goutput : if 1 = 0 generate'),
                      ('goutputcdda : if 1 = 1 generate', 'goutputcdda : if 1 = 0 generate')):
-        if old not in text: raise SystemExit(f'cd_top: no "{old}"')
+        if old not in text:
+            if 'positionInIndex' in old: continue   # the 0.6.1+ cd_top keeps it signed already
+            raise SystemExit(f'cd_top: no "{old}"')
         text = text.replace(old, new)
     return text
 
@@ -73,13 +76,14 @@ def build(args, ghdl, w, opts, base):
         return hits[0]
     cd_top = args.cd_top or Path(assigned('cd_top.vhd'))
     deps = [assigned(n) for n in ('dpram.vhd', 'pocket_dpram_sdp.vhd', 'export.vhd', 'cd_xa_zigzag.vhd', 'cd_xa.vhd')]
+    mlab = [assigned('RamMLAB.vhd')] if 'RamMLAB.vhd"' in qsf else []   # the 0.6.1+ cd_top (cd_subcpu, cd_fifo_mlab)
     fifo = [assigned(n) for n in ('SyncFifo.vhd', 'SyncFifoFallThrough.vhd')]
 
     def run(cmd, timeout=900):
         r = subprocess.run(cmd, cwd=w, capture_output=True, text=True, timeout=timeout)
         if r.returncode: raise SystemExit(f'failed: {" ".join(map(str, cmd))}\n{r.stdout[-3000:]}{r.stderr[-3000:]}')
         return r.stdout + r.stderr
-    (w / 'metadata.hex').write_text(''.join(f'{x:08x}\n' for x in multitrack_metadata_words([40000, 200], region=0)))
+    (w / 'metadata.hex').write_text(''.join(f'{x:08x}\n' for x in multitrack_metadata_words([40000, 400], region=0)))
     src = w / 'src'; src.mkdir(exist_ok=True)
 
     def local(path):
@@ -88,7 +92,7 @@ def build(args, ghdl, w, opts, base):
         return str(q)
     xa = src / 'cd_xa_sim.vhd'
     xa.write_text(re.sub(r'-- synthesis translate_off.*?-- synthesis translate_on', '', Path(deps[4]).read_text(), flags=re.S))
-    deps = [local(x) for x in deps[:4]] + [str(xa)]
+    deps = [local(x) for x in deps[:3] + mlab + deps[3:4]] + [str(xa)]
     fifo = [local(x) for x in fifo]
     (src / 'cd_top_sim.vhd').write_text(sim_cd_top(Path(cd_top).read_text()))
     tb = local(ROOT / 'sim/reference/tb_cd_save_read.vhd')

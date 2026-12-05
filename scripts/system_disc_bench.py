@@ -20,7 +20,7 @@ always @(negedge {clk}) if(cd_response_pending)
 '''
 
 
-def write_bench(directory,trace_devices=False):
+def write_bench(directory,trace_devices=False,cd_detail=False):
     directory=Path(directory)
     text=(ROOT/'sim/reference/tb_psx_system_fast.sv').read_text()
     text=text.replace('integer trace;', '''integer trace,audio_file,audio_samples=0,audio_nonzero=0;
@@ -132,6 +132,24 @@ final $fclose(device_trace);
 '''
         declarations+=cd_response_trace('clk1x','core.component_core.bus_cd_read','core.component_core.bus_cd_addr',
             'core.component_core.bus_cd_dataread','cycles','device_trace')
+        if cd_detail:
+            # Every CD register read, and the IRQ flag / pending drive IRQ slot whenever either changes.
+            declarations+='''reg cd_read_pending=0;
+integer cd_read_cycle=0;
+reg [1:0] cd_read_addr=0;
+reg [4:0] previous_cd_flag=0,previous_cd_pending=0;
+always @(posedge clk1x) begin
+ cd_read_pending<=core.component_core.bus_cd_read;
+ cd_read_addr<=core.component_core.bus_cd_addr;
+ cd_read_cycle<=cycles;
+ if(core.component_core.icd_top.cdrom_irqflag!=previous_cd_flag || core.component_core.icd_top.pendingdriveirq!=previous_cd_pending)
+  $fwrite(device_trace,"%d,CD_FLAG,%x,%x\\n",cycles,core.component_core.icd_top.cdrom_irqflag,core.component_core.icd_top.pendingdriveirq);
+ previous_cd_flag=core.component_core.icd_top.cdrom_irqflag;
+ previous_cd_pending=core.component_core.icd_top.pendingdriveirq;
+end
+always @(negedge clk1x) if(cd_read_pending)
+ $fwrite(device_trace,"%d,CDR,%x,%x\\n",cd_read_cycle,cd_read_addr,core.component_core.bus_cd_dataread);
+'''
         text=text.replace('integer trace,audio_file',declarations+'integer trace,audio_file',1)
         marker='   $fclose(dump);'
         text=text.replace(marker,marker+'''

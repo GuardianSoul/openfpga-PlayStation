@@ -260,13 +260,13 @@ drv_fire:
 
 copy_subdata:                              ; subdata shadow <= nextSubdata shadow
     li r1, M_NSUB
-    li r3, 12
+    li r15, 12
 .cs_lp:
     ld r2, [r1+0]
     st [r1+12], r2
     addi r1, r1, 1
-    addi r3, r3, -1
-    if r3 != 0
+    addi r15, r15, -1
+    if r15 != 0
         b .cs_lp
     endif
     ret
@@ -278,8 +278,6 @@ subdata_get:                               ; r15 = subdata(r15); clobbers r2 onl
 
 ; CD-DA position report (old cmd process "CDDA reporting"), streamed one byte per clock
 cdda_report:
-    btst r5, 13
-    beq .cd_ret
     if r10 != D_PLAYING
         ret
     endif
@@ -346,6 +344,8 @@ cdda_report:
 .cd_go:
     li r15, 2                              ; mode 10: one byte per clock, with a FIFO reset first
     out SQ_ARM, r15
+    li r15, 8                              ; INT1 for the report (cd_top: OUT 0 with 8)
+    out P_CDDA_outcnt, r15
 .cd_ret:
     ret
 

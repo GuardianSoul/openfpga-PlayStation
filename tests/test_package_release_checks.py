@@ -14,6 +14,8 @@ class OptionalCredits(unittest.TestCase):
 
     def test_kept_with_the_option(self):
         self.assertEqual(pr.notices_for(self.ROWS, 'SYSTEMVERILOG_FILE "rtl/pocket/psx_analogizer.sv"'), self.ROWS)
+        # 0.6.2: the modules are appended to core_top.sv, not listed in the QSF
+        self.assertEqual(pr.notices_for(self.ROWS, 'module psx_analogizer_top #('), self.ROWS)
 
 
 class ArchiveChecks(unittest.TestCase):

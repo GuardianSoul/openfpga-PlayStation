@@ -61,11 +61,18 @@ Setup, controls and source: {repo}. The core is GPL-2.0; see the licenses folder
 DECLARE_AI = ('Claude', 'Codex')
 # THIRD_PARTY_NOTICES rows for code only some builds compile, and a file each such build compiles.
 # Credit only code that is in the bitstream (owner, 2026-11-27): a build without it ships without those rows.
-OPTIONAL_CREDITS = (('(only in builds with the Analogizer option)', 'psx_analogizer.sv'),)
+OPTIONAL_CREDITS = (('(only in builds with the Analogizer option)', 'psx_analogizer'),)   # a file in the QSF, or modules in core_top.sv (0.6.2)
+
+
+def compiled_text(project):
+    """apf_top.qsf plus the top file, where 0.6.2 appends the Analogizer modules: what notices_for searches."""
+    project = Path(project)
+    top = project / 'save-states/core_top.sv'
+    return (project / 'apf_top.qsf').read_text() + (top.read_text() if top.is_file() else '')
 
 
 def notices_for(text, qsf):
-    """THIRD_PARTY_NOTICES text for a build whose apf_top.qsf is qsf: rows of options it doesn't compile dropped."""
+    """THIRD_PARTY_NOTICES text for a build whose compiled_text() is qsf: rows of options it doesn't compile dropped."""
     for mark, source in OPTIONAL_CREDITS:
         if source not in qsf:
             text = ''.join(l for l in text.splitlines(keepends=True) if mark not in l)
@@ -156,7 +163,7 @@ def main():
     notices = core/'licenses'; shutil.rmtree(notices, ignore_errors=True); notices.mkdir()
     for source, name in LICENSES: shutil.copyfile(source, notices/name)
     (notices/'THIRD_PARTY_NOTICES.md').write_text(notices_for((ROOT/'THIRD_PARTY_NOTICES.md').read_text(),
-        (Path(report['project'])/'apf_top.qsf').read_text()))
+        compiled_text(report['project'])))
 
     (sd/'Platforms').mkdir(parents=True)
     (sd/'Platforms/_images').mkdir()

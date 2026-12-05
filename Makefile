@@ -577,3 +577,4 @@ test-stick-map:
 test: test-pocket-analog
 test-pocket-analog:
 	python3 scripts/run_pocket_analog_checks.py
+

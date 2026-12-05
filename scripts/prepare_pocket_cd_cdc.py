@@ -69,11 +69,18 @@ CD_TABLE_SHA = '0933aff18d77b0e05fbfb7b3899d162759c09b091ea667a5b704283dc5912cd3
 # Optional side-file selector specialization; held mount data and both
 # clock-domain handshakes are byte-identical to CD_TABLE_SHA.
 CD_SIDE_SLOT_SHA = 'fba50c640276dd73a7d096a28fecdae3b6ec6200d530ae493f1d79eb357d1a84'
+# 27c4be5 (cd-fetch-err): a failed disc read is K_ERR, acknowledged with no data
+# (C_ERRACK). resp_kind already crossed with resp_buf under resp_t and is held
+# until done_t returns; C_ERRACK toggles the same done_t. No new crossing; the
+# synchronizer declarations and both handshakes are unchanged from CD_TABLE_SHA.
+CD_FETCH_ERR_SHA = 'f6a1970821b975f6b3ca6503b15e899a4591b6a97e1f62506d7d4a2d8f4709e8'
+TABLE_SOURCES = (CD_TABLE_SHA, CD_SIDE_SLOT_SHA, CD_FETCH_ERR_SHA)
 REVIEWED_CD_SOURCES = {CD_SHA: 'original', CD_SHARED_SHA: 'shared-track-offset',
                        CD_PRESENCE_SHA: 'disc-presence-default-off',
                        CD_FILE_PRESENCE_SHA: 'disc-file-presence-default-off',
                        CD_TABLE_SHA: 'optional-sector-buffer-track-table',
-                       CD_SIDE_SLOT_SHA: 'constant-single-side-file-selector'}
+                       CD_SIDE_SLOT_SHA: 'constant-single-side-file-selector',
+                       CD_FETCH_ERR_SHA: 'fetch-error-acknowledge'}
 SYNC_DECLARATIONS = (
     '    reg [2:0] h_req_s=0, h_done_s=0, h_sel_s=0, h_mdone_s=0;',
     '    reg [2:0] c_resp_s=0, c_mount_s=0, c_selack_s=0;',
@@ -256,12 +263,12 @@ def prepare_project(directory, expected_top_sha256):
     profile = top_profile(core.read_text())
     libcrypt, menu = profile['libcrypt'], profile['disc_menu']
     table_offset = profile['table_offset']
-    if '.TABLE_OFFSET(' in core.read_text() and digest(source) not in (CD_TABLE_SHA, CD_SIDE_SLOT_SHA):
+    if '.TABLE_OFFSET(' in core.read_text() and digest(source) not in TABLE_SOURCES:
         raise ValueError('TABLE_OFFSET requires the reviewed table-capable source')
     menu_source = None
     dependencies = {}
     if menu:
-        if digest(source) not in (CD_FILE_PRESENCE_SHA, CD_TABLE_SHA, CD_SIDE_SLOT_SHA):
+        if digest(source) not in (CD_FILE_PRESENCE_SHA,) + TABLE_SOURCES:
             raise ValueError('Disc menu requires the reviewed file-presence stream')
         for name, sha in (('psx_disc_menu.sv', MENU_SHA), ('psx_disc_swap.sv', SWAP_SHA)):
             found = [p for k, p in selected if k == 'SYSTEMVERILOG_FILE' and p.name == name]

@@ -331,6 +331,18 @@ def release_check(project, output):
     return rc == 0 and not failures, failures
 
 
+def sdc_errors(sta_rpt):
+    """[(sdc file, first Error message)] for each SDC the timing analyzer read with status Error. An SDC that
+    errors stops being applied at the failing command, so every timing figure of that run is meaningless
+    (area-062, 2026-12-02: #4355's seed-12 'initial_hold -3.214 ns' came from a pocket.sdc guard error)."""
+    if not sta_rpt.is_file():
+        return []
+    text = sta_rpt.read_text(errors='replace')
+    bad = re.findall(r'^; (\S+\.sdc)\s*; Error\s*;', text, re.M)
+    msg = re.search(r'^Error \(\d+\): (.*)$', text, re.M)
+    return [(name, msg.group(1) if msg else 'no message') for name in bad]
+
+
 def fit_verdict(initial_passed, enforced, hold_only, release_passed):
     """(passed, gate word) for a chip fit. Strict gate: the retained 150 ps initial hold decides.
     Report-only gate: a hold-only miss is judged by release_timing, as the sign-off judges it."""
@@ -1224,6 +1236,10 @@ def run(args):
         report['m10k_shared_blocks'] = m10k_shared
         if m10k_shared:
             passed = False
+    sdc_bad = sdc_errors(output / 'output_files/apf_top.sta.rpt') if result.get('fit_verified') else []
+    report['sdc_errors'] = sdc_bad
+    if sdc_bad:
+        passed = False
     report['passed'] = passed
     write_json(output / 'frozen-fit-result.json', report)
     capacity = (f"fits {result.get('required_LABs')} / 1848" if result['fit_verified'] else
@@ -1231,6 +1247,8 @@ def run(args):
     summary = (f"RESULT {output.name}: {capacity}, "
                f"{gate} {'PASS' if passed else 'FAIL'}, "
                f"initial_hold {timing.get('worst_hold_slack_ns')} ns")
+    if sdc_bad:
+        summary += '; SDC ERROR, timing figures invalid: ' + '; '.join(f'{n}: {m}' for n, m in sdc_bad) + ', FAIL'
     if m10k_shared:
         summary += f"; M10K SHARED: {len(m10k_shared)} block(s) hold two RAMs (check_m10k_sharing), FAIL"
     if gate == 'release_timing':

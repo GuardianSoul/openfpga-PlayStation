@@ -12,7 +12,7 @@ import re
 import subprocess
 import tempfile
 
-from prepare_pocket_cd_cdc import CD_FILE_PRESENCE_SHA, CD_TABLE_SHA, preserve_sync_flops, preserve_menu_flops
+from prepare_pocket_cd_cdc import CD_FILE_PRESENCE_SHA, TABLE_SOURCES, preserve_sync_flops, preserve_menu_flops
 from prepare_resource_targets import digest
 from psx_disc_host import metadata_words, multitrack_metadata_words
 from tool_paths import ROOT, find_tool
@@ -181,7 +181,7 @@ def main():
         'sim/pocket/mf_datatable_model.sv')]
     protected = {str(p): digest(p) for p in [stream, menu, bench, *dependencies, Path(__file__),
         ROOT / 'scripts/prepare_pocket_cd_cdc.py', ROOT / 'scripts/psx_disc_host.py']}
-    if digest(stream) not in (CD_FILE_PRESENCE_SHA, CD_TABLE_SHA):
+    if digest(stream) not in (CD_FILE_PRESENCE_SHA,) + TABLE_SOURCES:
         raise ValueError('Expected reviewed release CD stream')
     for name, sectors in [('meta-a.hex', 40), ('meta-b.hex', 9), ('meta-a2.hex', 30), ('meta-big.hex', 12)]:
         (work / name).write_text(''.join(f'{x:08x}\n' for x in metadata_words(sectors, region=2)))

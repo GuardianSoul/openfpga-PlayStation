@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from diagnose_pocket_cd_cdc import MAX, MINS
-from prepare_pocket_cd_cdc import (CD_TABLE_SHA, FIRST_STAGE, SYNC_ATTRIBUTE, preserve_sync_flops,
+from prepare_pocket_cd_cdc import (CD_FETCH_ERR_SHA, FIRST_STAGE, SYNC_ATTRIBUTE, preserve_sync_flops,
                                   MENU_FIRST_STAGE, MENU_MAX, MENU_MINS, preserve_menu_flops,
                                   prepare_project, scope_text, top_contract, top_profile, legacy_held_lists)
 from prepare_resource_targets import digest
@@ -320,8 +320,8 @@ proc set_false_path {args} {error RESET_PATH_MUST_STAY_TIMED}
             self.assertTrue(report['live_disc_swap'])
             self.assertEqual(report['constant_selection_slot'], 101)
             self.assertEqual(digest(source), sha)
-            self.assertEqual(report['CD_source_sha256'], CD_TABLE_SHA)
-            self.assertEqual(report['CD_source_contract'], 'optional-sector-buffer-track-table')
+            self.assertEqual(report['CD_source_sha256'], CD_FETCH_ERR_SHA)
+            self.assertEqual(report['CD_source_contract'], 'fetch-error-acknowledge')
             self.assertFalse(report['disc_presence_enabled'])
             self.assertTrue(report['inactive_disc_presence_must_specialize'])
             self.assertFalse(report['physical_timing_verified'])

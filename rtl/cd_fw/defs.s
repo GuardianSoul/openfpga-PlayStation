@@ -178,4 +178,7 @@
 .equ CF_PRMRST 0x80    ; commit: parameter FIFO reset
 .equ M_PARAMS 59        ; the command's parameter bytes, captured at accept
 .equ M_NEWCMD 60        ; command byte being accepted
+.equ M_LCTAB 61         ; LibCrypt pair table, 16 words (data RAM init, .dmem)
+.equ M_SPTTAB 77        ; sectors-per-track boundaries, 15 words (.dmem)
+.equ M_ROTTAB 92        ; rotation zone map, 14 words (.dmem)
 .equ PRM_DLY 126

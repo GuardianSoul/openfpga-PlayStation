@@ -705,3 +705,31 @@ class FrozenFitAdmission(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SdcErrorTests(unittest.TestCase):
+    """An SDC read with status Error invalidates every timing figure of that run (#4355, seed 12)."""
+    BAD = ("; SDC File Path ; Status ; Read at                  ;\n"
+           "+---------------+--------+--------------------------+\n"
+           "; pocket.sdc    ; Error  ; Wed Dec  2 19:15:19 2026 ;\n"
+           "+---------------+--------+--------------------------+\n"
+           "Error (332000): November PAL CDC needs exactly one host source, meta and sync register\n")
+    GOOD = ("; SDC File Path                       ; Status ; Read at                  ;\n"
+            "; pocket.sdc                          ; OK     ; Wed Dec  2 21:12:58 2026 ;\n"
+            "; config-cdc/host.sdc                 ; OK     ; Wed Dec  2 21:12:58 2026 ;\n")
+
+    def check(self, text):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'apf_top.sta.rpt'
+            p.write_text(text)
+            return runner.sdc_errors(p)
+
+    def test_error_is_reported_with_message(self):
+        self.assertEqual(self.check(self.BAD),
+                         [('pocket.sdc', 'November PAL CDC needs exactly one host source, meta and sync register')])
+
+    def test_ok_files_pass(self):
+        self.assertEqual(self.check(self.GOOD), [])
+
+    def test_missing_report_is_empty(self):
+        self.assertEqual(runner.sdc_errors(Path('/nonexistent/apf_top.sta.rpt')), [])
