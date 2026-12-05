@@ -294,6 +294,7 @@ module core_top (
     wire cd_hps_req;
     wire [31:0] cd_hps_lba;
     wire [31:0] cd_hps_lba_sim;
+    wire [20:0] cd_hps_hint;   // cd-host-hint
     wire cd_hps_ack;
     wire cd_hps_write;
     wire [15:0] cd_hps_data;
@@ -428,7 +429,7 @@ module core_top (
     wire [7:0] receiveBufferSnac;
     psx_analogizer_top analogizer_top (.clk_74a(clk_74a),.bridge_wr(bridge_wr),.bridge_addr(bridge_addr),.bridge_wr_data(bridge_wr_data),
         .clk1x(clk1x),.clkvid(video_rgb_clock),.clkvid_90(video_rgb_clock_90),
-        .ce(video_ce),.xo_we(xo_we),.xo_wb(xo_wb),.xo_rb(xo_rb),.xo_wx(xo_wx),.xo_wlen(xo_wlen),.xo_ce_line(xo_ce_line),.r(video_r),.g(video_g),.b(video_b),.hs(hsync),.vs(vsync),.is_pal(video_isPal),.hblank(hblank),.vblank(psx_vblank),
+        .ce(video_ce),.xo_we(xo_we),.xo_wb(xo_wb),.xo_rb(xo_rb),.xo_wx(xo_wx),.xo_wlen(xo_wlen),.xo_ce_line(xo_ce_line),.r(video_r),.g(video_g),.b(video_b),.hs(hsync),.vs(vsync),.hblank(hblank),.vblank(psx_vblank),
         .snac_port1(snac_port1),.snac_port2(snac_port2),.selectedPort1Snac(selectedPort1Snac),.selectedPort2Snac(selectedPort2Snac),
         .transmitValueSnac(transmitValueSnac),.clk9Snac(clk9Snac),.beginTransferSnac(beginTransferSnac),
         .irq10Snac(irq10Snac),.actionNextSnac(actionNextSnac),.receiveValidSnac(receiveValidSnac),.ackSnac(ackSnac),
@@ -919,7 +920,7 @@ module core_top (
         .target_error(cd_target_error), .host_busy(cd_host_busy), .read_error(cd_read_error),
         .clk(clk1x), .reset(cd_stream_reset), .host_region(2'd2), .disc_slot_id(swap_slot_id), .disc_select_strobe(swap_select_strobe),
         .disc_change_done(cd_disc_change_done), .has_disc(hasCD), .discs_present(cd_discs_present), .guest_idle(cd_guest_idle), .disc_settled(cd_disc_settled), .disc_pending(cd_disc_pending),
-        .cd_hps_req(cd_hps_req), .cd_hps_lba(cd_hps_lba), .cd_hps_ack(cd_hps_ack), .cd_hps_write(cd_hps_write),
+        .cd_hps_req(cd_hps_req), .cd_hps_lba(cd_hps_lba), .cd_hps_hint(cd_hps_hint), .cd_hps_ack(cd_hps_ack), .cd_hps_write(cd_hps_write),
         .cd_hps_data(cd_hps_data), .disc_generation(cd_disc_generation), .sector_count(cd_sector_count),
         .stream_idle(cd_stream_idle), .trackinfo_addr(trackinfo_addr), .trackinfo_data(trackinfo_data),
         .trackinfo_write(trackinfo_write));
@@ -964,12 +965,13 @@ module core_top (
     always @(posedge clk_74a) if (bridge_wr && bridge_addr==32'h50000084) deint_set<=|bridge_wr_data;
     (* async_reg="true" *) reg [1:0] deint_sync=2'b00;
     always @(posedge video_rgb_clock) deint_sync<={deint_sync[0],deint_set};
+    // az-picture-list: one "Picture" list at 0x50000048 (0 Original, 2 Hide Overscan, 3 Fill Screen):
+    // bit 0 = Fill Screen (stretch), bit 1 = Hide Overscan; the 0x5000005C register is gone
     reg overscan_set=1'b1;
-    always @(posedge clk_74a) if (bridge_wr && bridge_addr==32'h5000005C) overscan_set<=|bridge_wr_data;
     (* async_reg="true" *) reg [1:0] overscan_sync=2'b11;
     always @(posedge video_rgb_clock) overscan_sync<={overscan_sync[0],overscan_set};
     reg stretch_set=1'b0;
-    always @(posedge clk_74a) if (bridge_wr && bridge_addr==32'h50000048) stretch_set<=|bridge_wr_data;
+    always @(posedge clk_74a) if (bridge_wr && bridge_addr==32'h50000048) begin stretch_set<=bridge_wr_data[0]; overscan_set<=bridge_wr_data[1]; end
     (* async_reg="true" *) reg [1:0] stretch_sync=2'b00;
     always @(posedge video_rgb_clock) stretch_sync<={stretch_sync[0],stretch_set};
     wire apf_swap=1'b0;
@@ -1075,6 +1077,7 @@ module core_top (
 .cd_hps_req(cd_hps_req),
 .cd_hps_lba(cd_hps_lba),
 .cd_hps_lba_sim(cd_hps_lba_sim),
+.cd_hps_hint(cd_hps_hint),   // cd-host-hint
 .cd_hps_ack(cd_hps_ack),
 .cd_hps_write(cd_hps_write),
 .cd_hps_data(cd_hps_data),
@@ -1432,7 +1435,6 @@ module psx_analogizer_top #(
     input  wire [3:0]  xo_ce_line,
     input  wire [7:0]  r, g, b,
     input  wire        hs, vs, hblank, vblank,
-    input  wire        is_pal,         // az-gun-vsync: GPU PAL mode (clkvid register: gpu_videoout_async's video_config_output)
     // joypad.vhd SNAC ports (clk1x)
     output wire        snac_port1, snac_port2,
     input  wire        selectedPort1Snac, selectedPort2Snac,
@@ -1475,21 +1477,10 @@ module psx_analogizer_top #(
     assign snac_port1 = az_cs_1[0], snac_port2 = az_cs_1[1];
     assign snac_cards = az_cs_1[2];   // az-snac-cardonly: MemCards
 
-    // az-gun-vsync: NTSC output VSYNC 9 lines (30717 clkvid) after the GPU's, 3 lines wide (psx-spx: VBLANK to
-    // VSYNC ~30000 CPU clocks); link csync and 15 kHz video only, PAL and 31 kHz unchanged
-    reg az_vs_q = 1'b0, az_vsd = 1'b0;
-    reg [15:0] az_vt = 16'hFFFF;   // clkvid since the GPU's vsync rose, saturating
-    always @(posedge clkvid) begin
-        az_vs_q <= vs;
-        if (vs && !az_vs_q) az_vt <= 16'd0; else if (az_vt != 16'hFFFF) az_vt <= az_vt + 16'd1;
-        if (az_vt == 16'd30715) az_vsd <= 1'b1;
-        if (az_vt == 16'd40954) az_vsd <= 1'b0;
-    end
-    wire az_vs_out = is_pal ? vs : az_vsd;
     wire [6:0] snac_out;
     wire snac_dat, snac_ack, snac_irq;
     psx_snac #(.CARDS(1)) snac (.clk_1x(clk1x), .snacPort1(snac_port1 || snac_cards), .snacPort2(snac_port2 || snac_cards),
-        .ack_in(snac_ack), .dat_in(snac_dat), .irq_in(snac_irq), .hs(hs), .vs(az_vs_out), .user_out(snac_out),   // az-gun-vsync
+        .ack_in(snac_ack), .dat_in(snac_dat), .irq_in(snac_irq), .hs(hs), .vs(vs), .user_out(snac_out),
         .selectedPort1Snac(selectedPort1Snac), .selectedPort2Snac(selectedPort2Snac), .transmitValueSnac(transmitValueSnac),
         .clk9Snac(clk9Snac), .beginTransferSnac(beginTransferSnac), .irq10Snac(irq10Snac), .receiveBufferSnac(receiveBufferSnac),
         .receiveValidSnac(receiveValidSnac), .actionNextSnac(actionNextSnac), .ackSnac(ackSnac));
@@ -1502,7 +1493,7 @@ module psx_analogizer_top #(
         .vblank_o(sd_vblank));
     wire az31 = az_mode >= 3'd5;
     psx_analogizer #(.YC(YC), .YC_DSP(YC_DSP)) analogizer (.clk(clkvid), .clk_dac(clkvid_90), .enable(az_on), .mode(az_mode),
-        .r(az31 ? sd_r : r), .g(az31 ? sd_g : g), .b(az31 ? sd_b : b), .hs(az31 ? sd_hs : hs), .vs(az31 ? sd_vs : az_vs_out),   // az-gun-vsync
+        .r(az31 ? sd_r : r), .g(az31 ? sd_g : g), .b(az31 ? sd_b : b), .hs(az31 ? sd_hs : hs), .vs(az31 ? sd_vs : vs),
         .hblank(az31 ? sd_hblank : hblank), .vblank(az31 ? sd_vblank : vblank),
         .snac_enable(az_snac_on), .att1_n(snac_out[1]), .att2_n(snac_out[0]), .snac_cmd(snac_out[2]), .snac_clk(snac_out[5]),
         .snac_dat(snac_dat), .snac_ack(snac_ack), .snac_irq(snac_irq),
