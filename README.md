@@ -369,7 +369,7 @@ by hardware tests. Even so, review it with that origin in mind.
 ## Credits
 
 - [MiSTer PSX core](https://github.com/MiSTer-devel/PSX_MiSTer) by Robert
-  Peip (FPGAzumSpass) and contributors: the PlayStation itself.
+  Peip ([FPGAzumSpass](https://github.com/RobertPeip)) and contributors: the PlayStation itself.
 - [PS-FPGA](https://github.com/PS-FPGA/ps-fpga) GTE by Romain Piquois
   (Laxer3a).
 - [pocket_sotn](https://github.com/akoaysigod/pocket_sotn) by akoaysigod: the
@@ -381,8 +381,9 @@ by hardware tests. Even so, review it with that origin in mind.
   decoder's arithmetic, so FMVs match it exactly.
 - [SERV](https://github.com/olofk/serv) by Olof Kindgren: the small RISC-V CPU
   that reads cue files in the core.
-- Adam Gastineau (agg23) and [MIRLO64](https://github.com/tortugaveloz/MIRLO64)
-  by tortuga: Pocket platform glue and audio output.
+- Adam Gastineau ([agg23](https://github.com/agg23)) and [MIRLO64](https://github.com/tortugaveloz/MIRLO64)
+  by [tortuga](https://github.com/tortugaveloz): Pocket platform glue and audio output.
+- [RndMnkIII](https://github.com/RndMnkIII) for helping out with the [Analogizer](https://github.com/RndMnkIII/Analogizer) support.
 
 ## Contributors
 
