@@ -252,10 +252,9 @@ read the shared Analogizer settings file that some other cores use.
   | On | Real card in the tap | Real cards in the tap |
 
 - **GunCon**: the GunCon needs the console's sync signal. The core puts it on the Pocket's link port
-  (pin SO, open drain, only while a GunCon is connected), so you need a cable from the link port's SO and
-  GND to the GunCon's video (yellow) input.
+  (pin SO, open drain, only while a GunCon is connected), so you need a sync cable from the link port's SO and GND to the GunCon's video (yellow) input.
 
-The Multitap and the GunCon haven't been tested on hardware yet; reports are welcome.
+Analogizer PSX SNAC Sync Cable: https://analogizer-fpga.com/en/products/analogizer-psx-snac-sync-cable
 
 ## Memory cards
 
