@@ -10,36 +10,6 @@ real PlayStation (a PAL SCPH-5502); see [TIMING.md](TIMING.md).
 > [game list](https://guardiansoul.github.io/openfpga-PlayStation/compatibility.html)
 > and vote how your games run.
 
-## What's new in 0.6.2
-
-**New**
-- **Analogizer support:** analog video out (RGBS, RGsB, YPbPr, Y/C, plus RGBHV 31kHz and YPbPr 480p), real
-  PlayStation controllers and memory cards through SNAC, and the GunCon on the link port. See [Analogizer](#analogizer).
-- **Picture Mode:** one setting for Original, Hide Overscan (the default) and Fill Screen.
-- **Boot Mode:** Normal, Fast or Skip Logo in one list.
-- **Six screen filters** in the Pocket's display modes: CRT, Backlit, Reflective, Grayscale, VFD and Pinball.
-- **Mapping: L/R** now offers every combination of L1-L3 and R1-R3.
-
-**Fixed**
-- Pausing to the menu or making a save state could break the CD drive's current command, which could stop CD music
-  partway through a track. This was in 0.6.1 too.
-- Rayman (Japan) no longer freezes after a bad CD read. A sector the drive can't
-  read now plays on as silence instead of stopping with an error.
-- FMVs and music no longer pause after an in-game save: the memory card is written to the SD card once the game stops
-  reading the disc.
-- Making a save state no longer gives the game a sound interrupt it didn't cause, so music and voices that stream
-  from the disc keep in step after saving.
-- The picture no longer shows at the wrong size for a frame when a game changes resolution (Ape Escape's controller
-  screen, FFVII's menus, switching Fill Screen).
-- Rare wrong texture pixels while the GPU is busy are fixed.
-- FMVs: two decoder corner cases now behave like the PlayStation.
-- With the Analogizer, a stray byte on the controller port no longer drops a real controller or memory card.
-
-**Closer to the PlayStation**
-- Timing measured on my PS1 again for DMA, CD commands and drive speed changes, GPU drawing (sprites, rectangles,
-  lines, semi-transparent triangles, PAL), the sound chip's key on/off and interrupts, controller and memory-card
-  bytes, memory access and interrupt entry. The DMA improvements 0.6.1 had to switch off are back on.
-
 ## Setup
 
 You need an Analogue Pocket with the latest firmware, a PlayStation BIOS
