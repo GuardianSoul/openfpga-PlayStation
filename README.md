@@ -348,9 +348,7 @@ keeps up with a real console. Turbo Mode removes the remaining waits.
 
 ## Known issues
 
-- Some games may run slower than on a real console. Turbo Mode helps.
-- GunCon through the Analogizer: in NTSC games the bottom of the screen doesn't register shots (for example Point
-  Blank 3, USA).
+- Picture Mode option is broken.
 
 ## Building from source
 
