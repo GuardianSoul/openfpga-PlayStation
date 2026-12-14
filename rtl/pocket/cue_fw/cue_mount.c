@@ -471,6 +471,10 @@ __attribute__((minsize)) NOINLINE static u32 table_word(u32 w) {
     case 0: return r ? tstart[r] + 150 : 0;
     case 1: return (r + 1 < ntracks ? tstart[r + 1] : total) + 149;
     case 2: return (ti1[r] >> 31) << 16 | msf((ti1[r] & 0xfffff) + 150);
+#ifdef CUE_INDEX01
+    // release062 cd_index01: INDEX 01 itself (cd_top otherwise places it 150 sectors after the start)
+    case 3: return (ti1[r] & 0xfffff) + 150;
+#endif
     default: return 0;
     }
 }

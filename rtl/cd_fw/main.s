@@ -211,6 +211,7 @@ drv_fire:
         endif
     elif r7 != D_SEEKIMPL
         bclr r11, r11, B_HDRVALID
+        bclr r12, r12, B2_HDRKEPT   ; cd-init-locl
     endif
     ret
 .df_sector:
@@ -220,7 +221,8 @@ drv_fire:
     li r3, 0xAA
     if r1 != 0
         bclr r11, r11, B_HDRVALID
-        b .df_end
+        bclr r12, r12, B2_HDRKEPT   ; cd-init-locl
+        b drv_stage                          ; cd-fetch-split: .dg_sector re-fetches (data) or ends in INT5 (Play)
     elif r2 == r3
         b .df_end
     endif
@@ -288,7 +290,15 @@ cdda_report:
     shr4 r2, r2
     andi r2, r2, 0x0F
     ld r3, [r0+M_LASTCDDA]
-    if r2 == r3
+    andi r4, r3, 0x0F
+    if r2 == r4
+        ret
+    endif
+    andi r3, r3, 0x70                        ; cd-rpt-first: a held change is counted, not reported
+    if r3 != 0
+        addi r3, r3, -16
+        add r3, r3, r2
+        st [r0+M_LASTCDDA], r3
         ret
     endif
     st [r0+M_LASTCDDA], r2
@@ -437,6 +447,9 @@ ce_setloc:
     endif
     add r2, r2, r6
     st [r0+M_SEEKLBA], r2
+    if r10 == D_IDLE                         ; cd-host-hint: an idle Setloc starts the host read of its target
+        out 61, r2
+    endif
     bset r11, r11, B_SETLOC
     li r3, 1
     out P_setLocActive, r3
@@ -508,7 +521,7 @@ ce_play:
             endif
         endif
     endif
-    li r1, 0x1F
+    li r1, 0x7f                      ; cd-rpt-first: no digit yet, hold 7 (bits 6:4)
     st [r0+M_LASTCDDA], r1
     if r6 != 0
         ld r1, [r0+M_CURLBA]

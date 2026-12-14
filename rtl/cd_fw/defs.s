@@ -122,6 +122,7 @@
 .equ B2_SETMODEPEND 1
 .equ B2_STREAM 2        ; rebuild the long-response list at the next staging
 .equ B2_LIVE 3          ; the drive load includes the live remaining time
+.equ B2_HDRKEPT 8       ; cd-init-locl: header kept for GetlocL (Init at LBA 0)
 
 ; ---------------------------------------------------------------- data RAM (32 words)
 .equ M_CURLBA 0

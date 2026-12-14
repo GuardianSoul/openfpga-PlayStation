@@ -4,6 +4,9 @@
 Per frame: clk1x cycles, SPU samples, cycles with a main-RAM or SPU-RAM request
 outstanding (clk1x) and clk2x cycles of VRAM busy / first-read wait. The bridge
 returns words one read late, so the header magic is found and aligned first.
+
+An "APEL" log (rtl/pocket/psx_perf_ape.sv, prepare_perf_ape.py, the Ape Escape title-hitch build) is
+decoded by ape_main: one line per vblank and a summary of what broke the cadence.
 """
 import argparse
 from pathlib import Path
@@ -117,6 +120,75 @@ def load(path, dma=False):
     return rows
 
 
+APE_MAGIC = 0x4150454C
+
+
+def ape_words(raw):
+    words = list(struct.unpack(f'<{len(raw) // 4}I', raw[:len(raw) // 4 * 4]))
+    shift = next((s for s in range(0, 3) if words[s] == APE_MAGIC), None)
+    if shift is not None: return words[shift:] + [0] * shift
+    if (words[0] >> 22) & 0x3ff == 21: return [APE_MAGIC] + words[:-1]   # the read lag dropped the magic
+    return None
+
+
+def ape_main(words, every=1):
+    """psx_perf_ape: five words per GPU vblank, oldest first."""
+    recorded, frames, slot = words[1] & 0xffff, (words[3] >> 16) + 1, words[3] & 0x3ff
+    n = min(recorded, frames); start = slot if recorded >= frames else 0
+    rows = []
+    for i in range(n):
+        b = 4 + 5 * ((start + i) % frames)
+        a, c, d, e, h = words[b:b + 5]
+        rows.append(dict(flips=a >> 28, t05=(a >> 19) & 511, ack=(a >> 10) & 511, tgp0=(a >> 1) & 511, busy=a & 1,
+                         gp0=c >> 20, cd=(c >> 17) & 7, ram=((c >> 4) & 0x1fff) * 128, ovs=c & 15,
+                         olines=d >> 22, owidth=(d >> 12) & 1023, oper=(d & 4095) * 512, T=e >> 12, tovs=(e & 4095) * 256,
+                         hash=h >> 16, fgp0=(h >> 7) & 511))
+    rows = rows[1:]   # the oldest record may be a partial frame (log start or ring seam)
+    if not rows:
+        raise SystemExit('APEL log: no records')
+    T = sorted(r['T'] for r in rows)[len(rows) // 2]
+    pal = T > 620_000
+    cpl = T / (314 if pal else 263)   # clk1x cycles per line
+    print(f"APEL log: {recorded} vblanks recorded, {len(rows)} shown, {'PAL' if pal else 'NTSC'}, median frame {T} clk1x "
+          f"({CLK1X / T:.3f} Hz), status {words[2]:08x}")
+    print('Times are lines after the VBlank IRQ edge (- = none). flip = GP1 05h; gap = vblanks since the previous flip.')
+    print('hash = GP0 words of the picture flipped last (a repeat = the same scene drawn twice).')
+    print('  vbl  T-dev flips gap flipL  ackL  gp0w 1stgp0L lastgp0L busy cd ram%  hash | ovs ovsL  out lines x width  period')
+    last_flip, gaps, notes = None, {}, []
+    prev, last_hash = None, None
+    for i, r in enumerate(rows):
+        gap = ''
+        if r['flips']:
+            if last_flip is not None:
+                g = i - last_flip; gaps[g] = gaps.get(g, 0) + 1; gap = str(g)
+            last_flip = i
+        L = lambda v, scale: '-' if v == 511 else f"{v * scale / cpl:.0f}"
+        tov = '-' if r['tovs'] == 4095 * 256 else f"{r['tovs'] / cpl:.0f}"
+        line = (f"{i:5d} {r['T'] - T:+6d} {r['flips']:5d} {gap:>3} {L(r['t05'], 2048):>5} {L(r['ack'], 128):>5} {r['gp0']:5d} "
+                f"{L(r['fgp0'], 2048):>8} {L(r['tgp0'], 2048):>8} {r['busy']:4d} {r['cd']:2d} {100 * r['ram'] / r['T'] if r['T'] else 0:4.1f}  {r['hash']:04x} | "
+                f"{r['ovs']:3d} {tov:>4}  {r['olines']:4d} x {r['owidth']:4d} {r['oper']:8d}")
+        if i % every == 0: print(line)
+        if prev:
+            if (r['olines'], r['owidth']) != (prev['olines'], prev['owidth']): notes.append(f'{i}: output size {prev["olines"]}x{prev["owidth"]} -> {r["olines"]}x{r["owidth"]}')
+            if abs(r['oper'] - prev['oper']) > 1024: notes.append(f'{i}: output VS period {prev["oper"]} -> {r["oper"]} video clocks')
+        if r['ovs'] != 1: notes.append(f'{i}: {r["ovs"]} output VS edges in this vblank')
+        if abs(r['T'] - T) > 64: notes.append(f'{i}: vblank period {r["T"]} ({r["T"] - T:+d})')
+        if r['ack'] == 511: notes.append(f'{i}: VBlank not acknowledged')
+        if r['flips'] and last_hash is not None and r['hash'] == last_hash and r['hash'] != 0:
+            notes.append(f'{i}: flipped picture has the same GP0 hash {r["hash"]:04x} as the one before (scene drawn twice)')
+        if r['flips']: last_hash = r['hash']
+        prev = r
+    print('flip intervals (vblanks: count):', ', '.join(f'{g}: {c}' for g, c in sorted(gaps.items())))
+    common = max(gaps, key=gaps.get) if gaps else None
+    last = None
+    for i, r in enumerate(rows):
+        if r['flips']:
+            if last is not None and common and i - last != common: notes.append(f'{i}: flip after {i - last} vblanks (usual {common})')
+            last = i
+    print(f'{len(notes)} cadence breaks:' if notes else 'no cadence breaks: game flips, vblank period and output frames are all steady')
+    for x in notes[:200]: print('  ' + x)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('log', type=Path)
@@ -124,6 +196,9 @@ def main():
     parser.add_argument('--dma', action='store_true', help='perf3 builds (CD=2): word 4 holds DMA stall counters, not CD counters')
     parser.add_argument('--compare', type=Path, help='a second log (e.g. SDRAM baseline): print both summaries')
     args = parser.parse_args()
+    ape = ape_words(args.log.read_bytes())
+    if ape:
+        return ape_main(ape, args.every or 1)
     if args.compare:
         for path in (args.log, args.compare):
             s = summary(load(path))

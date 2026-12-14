@@ -214,6 +214,7 @@ drv_seek:
         bclr r11, r11, B_PLAYAFTER
     endif
     bclr r11, r11, B_HDRVALID
+    bclr r12, r12, B2_HDRKEPT   ; cd-init-locl
     call clear_active
     bset r8, r8, 1
     bset r8, r8, 6
@@ -254,6 +255,9 @@ drv_seek:
         call seek_time                     ; r15 = seekCycles (near rotation included); clobbers r1-r7
         ld r6, [r0+M_TMP1]
         add r6, r6, r15
+        if !bit r11, B_NEARDATA
+            call grid_align         ; cd-rot-tick
+        endif
         if bit r11, B_LIMITDELAY
             li r4, 22880000
             if r6 > r4
@@ -263,6 +267,15 @@ drv_seek:
     endif
     mov r15, r6
     call drive_load_live
+    if bit r12, B2_GRID                    ; cd-rot-tick: the DRIVE event waits for the grid tick
+        li r1, 1
+        if bit r12, B2_GRIDH
+            li r1, 3
+        endif
+        out OUT_GRID, r1
+        bclr r12, r12, B2_GRID
+        bclr r12, r12, B2_GRIDH
+    endif
     li r15, 1
     call dbusy
     li r15, D_SEEKPHYS
@@ -297,7 +310,7 @@ dnext_code_speed:                        ; dnext_code <= dnext_speed (3 1x, 4 2x
     out P_dnext_code, r1
     ret
 
-; zone map: sectors per revolution for LBA r15 (the reference CD4), -> r15
+; zone map: sectors per revolution for LBA r15 (the reference PS1's CD4 rows), -> r15
 rotslots:
     shr4 r15, r15
     shr4 r15, r15
@@ -409,7 +422,7 @@ units_to_clocks:                           ; r15 = r2 * 28224 (shift-add)
         b .uc_lp
     endif
     ret
-; the reference CD2 v2 seek ladder: r1 = distance -> r2 = units (28,224 clocks each)
+; the reference PS1's CD2 v2 seek ladder: r1 = distance -> r2 = units (28,224 clocks each)
 seek_units:
     li r3, 507664
     if bit r9, 7
@@ -632,6 +645,7 @@ drv_start_common:                          ; r7 = drive state before
 ; Stop
 drv_cmdstop:
     bclr r11, r11, B_HDRVALID
+    bclr r12, r12, B2_HDRKEPT   ; cd-init-locl
     li r15, D_IDLE
     call ds_set
     li r15, 0
@@ -738,6 +752,10 @@ drv_setmode:
     elif r10 == D_SEEKIMPL
     elif r10 == D_IDLE
         li r15, 17350000
+        btst r3, 7                           ; cd-speed-21: to 1x, the reference PS1's 19.80M (CD2 v2 section 3)
+        bne .smd_to2
+        li r15, 15910000
+.smd_to2:
         call drive_load_aged
         li r15, D_SPEEDTOC
         call ds_set
@@ -786,6 +804,11 @@ drv_softreset:
     call status_out
     ld r3, [r0+M_CURLBA]
     if r3 != 0
+        if r10 == D_SEEKIMPL                 ; cd-init-homing: an Init while the last one still homes
+            bclr r11, r11, B_HDRVALID
+            bset r12, r12, B2_HDRKEPT
+            ret                             ; cd-init-keep: the head keeps homing; the seek is not restarted
+        endif
         li r15, D_SEEKIMPL
         call ds_set
         bclr r11, r11, B_IMPL1X
@@ -798,6 +821,8 @@ drv_softreset:
         li r15, S_readOnDisk
         out NOW_STROBE, r15
     else
+        bclr r11, r11, B_HDRVALID   ; cd-init-hdr: an Init at LBA 0 invalidates the header
+        bset r12, r12, B2_HDRKEPT   ; cd-init-locl
         li r15, D_SPEEDTOC
         call ds_set
     endif
@@ -907,6 +932,11 @@ drv_stage:
 .dg_sector:                                 ; reading/playing: the sector arm
     in r1, IN_fetchErr
     if r1 != 0
+        if r10 == D_READING                  ; cd-fetch-split: a data read asks for the same sector again
+            li r5, 0
+            in r15, IN_lastReadSector
+            b .dg_ff
+        endif
         li r5, S_errDrive
         li r3, 4
         out P_cdrw_err_drv, r3
@@ -1038,3 +1068,28 @@ nsub_isdata:                                 ; r15 = nextSubdata(0)(6)
     andi r15, r15, 0x40
     ret
 
+.equ OUT_GRID 104
+.equ B2_GRID 8
+.equ B2_GRIDH 9
+grid_align:                                ; far / paused seek at 1x or 2x: give back half a sector, then wait for the grid
+    in r4, IN_fastCD
+    if r4 != 0
+        ret
+    endif
+    call readspeed
+    li r1, 451584
+    li r2, 225792
+    if r15 == r1
+    elif r15 == r2
+        bset r12, r12, B2_GRIDH
+    else
+        ret
+    endif
+    bset r12, r12, B2_GRID
+    shr1 r3, r15                           ; give back the mean wait, half a sector
+    if r6 > r3
+        sub r6, r6, r3
+    else
+        li r6, 0
+    endif
+    ret

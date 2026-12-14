@@ -1,6 +1,7 @@
 [
   {"game": "The Adventure of Little Ralph", "status": "Playable", "tested": "user report", "version": "0.5"},
   {"game": "Alundra", "status": "Playable", "tested": "user report", "version": "0.5"},
+  {"game": "Ape Escape", "region": "Europe", "status": "Boots", "notes": "Set the controller to Analog", "tested": "0.6.3 test build", "version": "0.6.3"},
   {"game": "Castlevania: Symphony of the Night", "region": "USA", "status": "Boots", "notes": "Short test only", "tested": "0.5.2 test build", "version": "0.5.2"},
   {"game": "Castlevania: Symphony of the Night", "region": "Europe", "status": "Boots", "notes": "Short test only", "tested": "0.5.2 test build", "version": "0.5.2"},
   {"game": "Cowboy Bebop", "status": "Playable", "tested": "user report", "version": "0.5"},

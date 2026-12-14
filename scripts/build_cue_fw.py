@@ -28,6 +28,8 @@ HEX_H1 = [ROOT/f'rtl/pocket/psx_cue_fw_h1{lane}.hex' for lane in range(4)]
 # release062 opt-in cue_direct: the cd_fetch_split lanes (gs) plus CUE_DIRECT (files 0 and 1 of a many-file game
 # JSON read from their own slots 101 / 102, not reopened by path into FILE_SLOT)
 HEX_GD = [ROOT/f'rtl/pocket/psx_cue_fw_gd{lane}.hex' for lane in range(4)]
+# release062 cd_index01: the cue_direct lanes (gd) plus CUE_INDEX01 (table word 3 = each track's INDEX 01)
+HEX_GI = [ROOT/f'rtl/pocket/psx_cue_fw_gi{lane}.hex' for lane in range(4)]
 WORDS = 4096        # psx_cue_mount's RAM
 CODE_LIMIT = 0x3E50  # link.ld: the stack starts here
 
@@ -66,6 +68,8 @@ def main():
             if any(a.read_text() != b.read_text() for a, b in zip(out, HEX_H1)): raise SystemExit('rtl/pocket/psx_cue_fw_h1*.hex are stale: run scripts/build_cue_fw.py')
             build(out, ('CUE_GENTABLE', 'CUE_AUDIO_SILENCE', 'CUE_DIRECT'))
             if any(a.read_text() != b.read_text() for a, b in zip(out, HEX_GD)): raise SystemExit('rtl/pocket/psx_cue_fw_gd*.hex are stale: run scripts/build_cue_fw.py')
+            build(out, ('CUE_GENTABLE', 'CUE_AUDIO_SILENCE', 'CUE_DIRECT', 'CUE_INDEX01'))
+            if any(a.read_text() != b.read_text() for a, b in zip(out, HEX_GI)): raise SystemExit('rtl/pocket/psx_cue_fw_gi*.hex are stale: run scripts/build_cue_fw.py')
         print('firmware hex is current')
         return
     size = build(HEX)
@@ -78,6 +82,8 @@ def main():
     print(f'rtl/pocket/psx_cue_fw_h10-3.hex: image ends at {size:#x} (stack from {CODE_LIMIT:#x})')
     size = build(HEX_GD, ('CUE_GENTABLE', 'CUE_AUDIO_SILENCE', 'CUE_DIRECT'))
     print(f'rtl/pocket/psx_cue_fw_gd0-3.hex: image ends at {size:#x} (stack from {CODE_LIMIT:#x})')
+    size = build(HEX_GI, ('CUE_GENTABLE', 'CUE_AUDIO_SILENCE', 'CUE_DIRECT', 'CUE_INDEX01'))
+    print(f'rtl/pocket/psx_cue_fw_gi0-3.hex: image ends at {size:#x} (stack from {CODE_LIMIT:#x})')
 
 
 if __name__ == '__main__':

@@ -13,3 +13,6 @@
 [submodule "references/serv"]
 	path = references/serv
 	url = https://github.com/olofk/serv
+[submodule "references/PSX_MiSTer_upstream"]
+	path = references/PSX_MiSTer_upstream
+	url = https://github.com/MiSTer-devel/PSX_MiSTer.git

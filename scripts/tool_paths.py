@@ -4,6 +4,10 @@ import os
 import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
+# Local tool installs live under build/, which a worktree (.claude/worktrees/NAME) does not have: also look in the
+# main checkout it belongs to, or in PSX_POCKET_DATA.
+BASES = [ROOT] + ([Path(os.environ['PSX_POCKET_DATA'])] if os.environ.get('PSX_POCKET_DATA') else []) + \
+        ([ROOT.parents[2]] if ROOT.parent.name == 'worktrees' and ROOT.parents[1].name == '.claude' else [])
 
 
 def find_tool(name):
@@ -20,7 +24,8 @@ def find_tool(name):
         'verilator': 'build/tools/oss-cad-suite/bin/verilator',
     }
     if name in locations:
-        candidate = ROOT / locations[name]
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
+        for base in BASES:
+            candidate = base / locations[name]
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
     return None

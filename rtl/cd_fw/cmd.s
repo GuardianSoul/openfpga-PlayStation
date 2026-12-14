@@ -173,13 +173,14 @@ cond_bits:
 ; ACK delay for r1 = newCmd (before the accept updates state) -> r2 (already less 2, as cmd_delay loads)
 ack_value:
     call cond_bits
+    li r15, 106                         ; cd-ack-table: ACK constants at data 106..
     in r4, IN_hasCD
     in r5, IN_LIDopen
-    li r2, 48000
+    ld r2, [r15+0]   ; cd-ack-table: 48000
     if r10 == D_OPENING
-        li r2, 15000
+        ld r2, [r15+4]   ; cd-ack-table: 15000
     elif r1 == 0x0A
-        li r2, 69840
+        ld r2, [r15+5]   ; cd-ack-table: 69840
     elif r1 == 7
         btst r3, 2
         beq .av_x7
@@ -187,7 +188,7 @@ ack_value:
         if r6 != 0
             b .av_x7
         endif
-        li r2, 70184
+        ld r2, [r15+6]   ; cd-ack-table: 70184
     elif r1 == 1
         b .av_getstat
     elif r1 == 6
@@ -199,45 +200,48 @@ ack_value:
     elif r1 == 0x1E
         btst r3, 0
         beq .av_done
-        li r2, 68000
+        ld r2, [r15+7]   ; cd-ack-table: 68000
     elif r1 == 0x1A
         btst r3, 0
         beq .av_done
         if r14 == 9
-            li r2, 28000
+            ld r2, [r15+8]   ; cd-ack-table: 28000
         elif r14 == 0x1A
-            li r2, 35400
+            ld r2, [r15+9]   ; cd-ack-table: 35400
         endif
     elif r1 == 2
-        li r2, 58000
+        ld r2, [r15+10]   ; cd-ack-table: 58000
         if bit r11, B_HDRVALID
-            li r2, 39280
+            ld r2, [r15+11]   ; cd-ack-table: 39280
+        endif
+        if bit r3, 0                         ; cd-setloc-p1x: paused after a 1x read (CDACKST 1x P Setloc 48,808)
+            li r2, 48806
         endif
     elif r1 == 0x11
         if r10 == D_READING
-            li r2, 36344
+            ld r2, [r15+12]   ; cd-ack-table: 36344
             if bit r9, 7
-                li r2, 55872
+                ld r2, [r15+13]   ; cd-ack-table: 55872
             endif
         endif
     elif r1 == 0x0B
-        li r2, 44400
+        ld r2, [r15+14]   ; cd-ack-table: 44400
         if bit r3, 1
-            li r2, 27224
+            ld r2, [r15+15]   ; cd-ack-table: 27224
         elif bit r11, B_HDRVALID
-            li r2, 31088
+            ld r2, [r15+16]   ; cd-ack-table: 31088
         endif
     elif r1 == 0x0C
-        li r2, 46800
+        ld r2, [r15+17]   ; cd-ack-table: 46800
         if bit r3, 1
-            li r2, 33432
+            ld r2, [r15+18]   ; cd-ack-table: 33432
         elif bit r11, B_HDRVALID
-            li r2, 26728
+            ld r2, [r15+19]   ; cd-ack-table: 26728
         endif
     elif r1 == 0x0E
-        li r2, 44200
+        ld r2, [r15+20]   ; cd-ack-table: 44200
         if bit r3, 1
-            li r2, 30800
+            ld r2, [r15+21]   ; cd-ack-table: 30800
         elif bit r11, B_HDRVALID
             li r2, 25536
         endif
@@ -247,7 +251,7 @@ ack_value:
     b .av_done
 .av_x7:                                     ; MotorOn without the R3 case: Init/GetStat rows below do not apply
     if r1 == 7
-        li r2, 48000
+        ld r2, [r15+0]   ; cd-ack-table: 48000
     endif
     b .av_done
 .av_read:                                   ; ReadN
@@ -263,14 +267,28 @@ ack_value:
                     if r5 == 0
                         in r6, IN_isAudio
                         if r6 == 0
-                            li r2, 33832
+                            li r2, 33832                 ; ReadN right after Setloc (CDACKST P ReadN+)
                             if bit r9, 7
                                 li r2, 69584
+                            endif
+                            if !bit r11, B_SETLOC        ; cd-ack-state: ReadN alone (CDACKST P ReadN 40,544 / 30,968)
+                                li r2, 40542
+                                if bit r9, 7
+                                    li r2, 30966
+                                endif
                             endif
                             b .av_done
                         endif
                     endif
                 endif
+            endif
+        endif
+    endif
+    if bit r11, B_SETLOC                     ; cd-ack-state: cold ReadN after Setloc (CDACKST C ReadN+ 33,904)
+        if r4 != 0
+            if r5 == 0
+                li r2, 33902
+                b .av_done
             endif
         endif
     endif
@@ -284,12 +302,12 @@ ack_value:
     if bit r3, 0
         li r2, 29368
     elif bit r3, 1
-        li r2, 40200
+        ld r2, [r15+1]   ; cd-ack-table: 40200
         if bit r9, 7
             li r2, 30568
         endif
     else
-        li r2, 40200
+        ld r2, [r15+1]   ; cd-ack-table: 40200
     endif
     b .av_done
 .av_getstat:
@@ -320,7 +338,7 @@ ack_value:
         if bit r11, B_WORKING
             if bit r11, B_TAIL
                 in r6, IN_TMOTOR
-                li r7, 65536
+                ld r7, [r15+2]   ; cd-ack-table: 65536
                 if r6 >= r7
                     if r4 != 0
                         if r5 == 0
@@ -334,7 +352,7 @@ ack_value:
     endif
     if bit r11, B_WORKING
         in r6, IN_TWORK
-        li r7, 65536
+        ld r7, [r15+2]   ; cd-ack-table: 65536
         if r6 >= r7
             if r4 != 0
                 if r5 == 0
@@ -342,7 +360,7 @@ ack_value:
                     if r6 == 0
                         if r13 == 8
                             if bit r11, B_COASTING
-                                li r2, 24376
+                                ld r2, [r15+3]   ; cd-ack-table: 24376
                                 b .av_done
                             endif
                         elif r13 == 9
@@ -350,7 +368,7 @@ ack_value:
                             beq .av_gs2
                             if bit r11, B_TAIL
                             else
-                                li r2, 24376
+                                ld r2, [r15+3]   ; cd-ack-table: 24376
                                 b .av_done
                             endif
                         endif
@@ -563,7 +581,11 @@ cmd_stage:
         li r5, S_cmdIRQ
         call sq_getparam_s
     elif r1 == 0x10
-        if bit r11, B_HDRVALID
+        mov r15, r11                         ; cd-init-locl: the header kept after an Init at LBA 0 answers too
+        if bit r12, B2_HDRKEPT
+            bset r15, r15, B_HDRVALID
+        endif
+        if bit r15, B_HDRVALID
             li r5, S_cmdIRQ
             call sq_getlocl_s
         else
@@ -1105,3 +1127,5 @@ sq_test_s:
     btst r12, B2_STREAM
     bne sq_test
     ret
+
+    .dmem 106, 48000, 40200, 65536, 24376, 15000, 69840, 70184, 68000, 28000, 35400, 58000, 39280, 36344, 55872, 44400, 27224, 31088, 46800, 33432, 26728, 44200, 30800   ; cd-ack-table

@@ -18,8 +18,8 @@ images. The BIOS and games are not included and cannot be shared.
 
 ### Disc formats
 
-Use `.cue` and `.bin` files. A program such as ImgBurn makes them from
-your own discs. `.chd` files work too: the plugin (step 4) turns them into
+Use `.cue` and `.bin` files: one `.bin` per track or one `.bin` for the
+whole disc, as ImgBurn makes them from your own discs. `.chd` files work too: the plugin (step 4) turns them into
 `.cue` and `.bin` for you. The core can't play `.chd` files directly
 because they are compressed. Unpacking them while the game runs needs
 either a separate processor, which the Pocket doesn't have, or room on the
@@ -35,9 +35,12 @@ such as `.pbp` or `.ecm`, and zipped games don't work; turn them into
    do the same with the new zip; saves and settings stay.
 2. **BIOS:** copy it to `Assets/playstation/common/`, for example as
    `scph5501.bin` (USA), `scph5500.bin` (Japan) or `scph5502.bin` (Europe).
-   Other common BIOS names work too (see [GAMES.md](GAMES.md#bios)). Any
+   Other usual names work too: `scph1001`, `scph7001`, `scph7501`,
+   `scph9001`, `scph101`, `scph7000`, `scph3500`, `scph100`, `scph7002`,
+   `scph1002`, `scph7502`, `scph9002` or `scph102` (each with `.bin`). Any
    BIOS plays discs from every region; with several on the card, the core
-   uses the one that matches the game's region.
+   uses the one that matches the game's region. A missing or damaged BIOS
+   shows a one-line message, such as `Missing BIOS scph5501.bin`.
 3. **Games:** give each disc its own folder in `Assets/playstation/common/`,
    for example `Assets/playstation/common/Tekken 3 (USA)/`, holding its
    `.cue` and all its `.bin` files with their names unchanged. Do this for
@@ -79,7 +82,12 @@ such as `.pbp` or `.ecm`, and zipped games don't work; turn them into
    PlayStation** and pick the game.
 
 No pupdate or Pocket Sync? The [SD card helper](https://guardiansoul.github.io/openfpga-PlayStation/)
-web page generates the same game files from Chrome or Edge on a computer.
+web page generates the same game files from Chrome or Edge on a computer; nothing is
+uploaded, but it can't read `.chd` images. Or run
+[make_pocket_instances.py](scripts/make_pocket_instances.py) with
+[Python 3](https://www.python.org/downloads/):
+`python3 make_pocket_instances.py <SD card> --core PlayStation` (add `--convert`
+to extract `.chd` images with `chdman` from [MAME](https://www.mamedev.org/)).
 
 ### Adding games later
 
@@ -114,7 +122,22 @@ its `.cue`. Two things to know:
 
 If a disc doesn't start this way, generate its game file as above.
 
-More details are in [GAMES.md](GAMES.md).
+### Changing discs
+
+A multi-disc game gets one game file that holds all of its discs. When the
+game asks for the next disc, open the Pocket menu, choose **Core Settings →
+Swap Discs** and pick the disc. The core opens and closes the lid for you.
+
+The disc picked in Swap Discs is remembered for every game, and a
+multi-disc game starts on it. Pick Disc 1 before you launch another
+multi-disc game. Some games start from a disc of their own (Gran Turismo 2's
+Simulation Mode is disc 2): pick that disc, quit the game and launch it again.
+
+Discs whose names don't say "(Disc N)", such as a cheat disc you want to use
+with a game, can be one game through a playlist: make a `.m3u` in
+`Assets/playstation/common/` with one `.cue` per line (up to five, paths
+relative to the `.m3u`), then generate game files. The playlist gets a game
+file of its own name, and Swap Discs picks its discs in that order.
 
 ## Controls
 
@@ -136,7 +159,10 @@ for a quarter of a second to hold Select (for maps shown while it is held). All 
 The pad is a DualShock. **Controller Mode** switches it between Digital
 and Analog at any time, like the controller's Analog button, and L3 + R3 +
 Up does too. In Digital the pad stays digital, even when a game asks for
-analog; for games that need the sticks, set it to Analog.
+analog; for games that need the sticks, set it to Analog. A real DualShock
+lets the game switch it to analog; this core does not. Some games keep asking
+in Digital and stutter briefly about twice a second (Ape Escape's title screen);
+set Controller Mode to Analog for those.
 Controllers connected to the Dock keep their own L2, R2, L3 and R3.
 
 ### Second controller (Dock)
@@ -154,11 +180,11 @@ remembers your choices.
 | Setting | Choices | What it does |
 | --- | --- | --- |
 | Restart Game | (press it) | Restarts the console with the disc that is in the drive, like the PlayStation's reset button |
-| Swap Discs | **Disc 1**, Disc 2, Disc 3, Disc 4, Disc 5 | The disc in the drive, for multi-disc games (see [Changing discs](GAMES.md#changing-discs)) |
+| Swap Discs | **Disc 1**, Disc 2, Disc 3, Disc 4, Disc 5 | The disc in the drive, for multi-disc games (see [Changing discs](#changing-discs)) |
 | Boot Mode | Normal, **Fast**, Skip Logo | Normal plays the BIOS start-up at the console's speed; Fast runs the BIOS's own start-up faster, so games reach the Sony screen about 2 seconds sooner (the Sony screen and every game keep the console's timing); Skip Logo starts the game without the PlayStation intro |
 | Controller Mode | **Digital**, Analog | The DualShock's mode, switched at once (see [Controls](#controls)) |
 | Turbo Mode | On, **Off** | On removes the console's memory, CPU and DMA wait states and the GPU's fill pacing, so games run faster than on a PlayStation; Off keeps the console's timing |
-| Picture Mode | Original, **Hide Overscan**, Fill Screen | Original shows the console's whole 4:3 picture; Hide Overscan blanks the lines at the top and bottom that a TV hides, still 4:3; Fill Screen crops those lines and fills the Pocket's whole screen |
+| Picture Mode | Original, **Crop Overscan**, Fill 10:9, Fill 10:9 + Crop | How the picture fills the screen (see [Picture Mode](#picture-mode)) |
 | Deinterlacing Method | **Bob**, Weave | How high-resolution (480i) screens show: Bob line-doubles each field like a CRT TV; Weave joins the two fields into one picture, sharper when still but with combing when things move |
 | Analogizer: Video | **Off**, RGBS, RGsB, YPbPr, Y/C NTSC, Y/C PAL, RGBHV 31kHz, YPbPr 480p | Video out through an [Analogizer](#analogizer) |
 | Analogizer: Controllers | **Off**, Port 1, Port 2, All Ports | Which controller ports use real PlayStation controllers through the [Analogizer](#analogizer) |
@@ -172,6 +198,29 @@ remembers your choices.
 
 Screen filters (CRT, Backlit, Reflective, Grayscale, VFD, Pinball) are in the Pocket's own display mode menu, not
 in Core Settings.
+
+### Picture Mode
+
+The top and bottom few lines of the picture are overscan: an old TV hid them behind its
+frame. What games put there varies. Some draw the picture right to the edge, some leave black
+bars, and some show garbage there, such as flickering lines or leftover graphics. Pick a
+crop mode for games that show black bars or garbage, and Original or Fill 10:9 for the others.
+
+- **Original** shows the console's whole picture at 4:3.
+- **Crop Overscan** (default) is Original with the lines at the top and bottom that a TV hides
+  blanked out. Still 4:3.
+- **Fill 10:9** stretches the picture sideways to the Pocket's 10:9 screen and fills it
+  completely, with all 240 lines.
+- **Fill 10:9 + Crop** also stretches to 10:9 but leaves out the 8 lines at the top and at the
+  bottom that a TV hides, so the picture shows a little bigger. With a screen filter it no
+  longer fills the screen (see below).
+
+**With a screen filter:** with one of the Pocket's display modes on (CRT, Backlit and the
+others), the Pocket only scales the picture by whole numbers, so every console line becomes
+the same number of screen lines. Fill 10:9's 240 lines fit the screen height exactly (6 screen
+lines each), so it still fills the screen. Fill 10:9 + Crop's 224 lines don't fit a whole
+number of times, so with a filter the picture comes out a little smaller, with a border on
+every side. To fill the screen with a filter, use Fill 10:9.
 
 ### Deinterlacing
 
@@ -218,14 +267,14 @@ change it before starting one.
 
 ### Other aspect ratios
 
-With Picture Mode set to Original or Hide Overscan the picture is 4:3. For another shape, such
+With Picture Mode set to Original or Crop Overscan the picture is 4:3. For another shape, such
 as 8:7, edit the core's `video.json`:
 
 1. Open `Cores/GuardianSoul.PlayStation/video.json` on the SD card.
 2. In every entry with `"aspect_w": 4` and `"aspect_h": 3`, change the two
    numbers to the shape you want, for example `8` and `7`. Leave the other
-   entries alone: they are Fill Screen.
-3. In the core, set Picture Mode to Original or Hide Overscan. It now shows your shape.
+   entries alone: they are the Fill modes.
+3. In the core, set Picture Mode to Original or Crop Overscan. It now shows your shape.
 
 A core update replaces `video.json`, so make the edit again after updating.
 
@@ -342,10 +391,6 @@ chip plays music, they have to take turns. The core schedules those turns so
 each part gets the console's timing; in the test disc's busiest mix the CPU
 keeps up with a real console. Turbo Mode removes the remaining waits.
 
-## Known issues
-
-- Picture Mode option is broken.
-
 ## Building from source
 
 See [BUILDING.md](BUILDING.md).
@@ -364,6 +409,9 @@ by hardware tests. Even so, review it with that origin in mind.
 
 ## Credits
 
+The main projects this core builds on. Every third-party part, with its
+license, is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 - [MiSTer PSX core](https://github.com/MiSTer-devel/PSX_MiSTer) by Robert
   Peip ([FPGAzumSpass](https://github.com/RobertPeip)) and contributors: the PlayStation itself.
 - [PS-FPGA](https://github.com/PS-FPGA/ps-fpga) GTE by Romain Piquois
@@ -374,7 +422,10 @@ by hardware tests. Even so, review it with that origin in mind.
   way round; swapping them was faster.
 - [Mednafen](https://mednafen.github.io/) by the Mednafen team, through
   [Beetle PSX](https://github.com/libretro/beetle-psx-libretro): the video
-  decoder's arithmetic, so FMVs match it exactly.
+  decoder's structure and arithmetic.
+- kuba-j (MiSTer PSX commit `1e6494c`), based on psyz by Xeeynamo and the
+  emu-russia MDEC die analysis: the video decoder's bit-exact arithmetic, so
+  FMVs match a real PlayStation.
 - [SERV](https://github.com/olofk/serv) by Olof Kindgren: the small RISC-V CPU
   that reads cue files in the core.
 - Adam Gastineau ([agg23](https://github.com/agg23)) and [MIRLO64](https://github.com/tortugaveloz/MIRLO64)

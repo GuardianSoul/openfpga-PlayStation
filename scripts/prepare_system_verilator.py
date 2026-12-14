@@ -20,6 +20,7 @@ else:
 
 def split_divider_ports(text):
     """Keep the record layout, but separate each divider's driven/read fields."""
+    if not re.search(r'      div1\s*: inout div_type;',text):return text   # no divider ports (gpu-line-merge's gpu_line)
     for i in range(1,7):
         text,count=re.subn(rf'      div{i}\s*: inout div_type;',
             f'      div{i}_in : in div_type;\n      div{i}_out : out div_type;',text)
@@ -57,6 +58,7 @@ def gpu_transcode_source(name,text,gpu_timing_prune=False):
         if text.count(marker)!=1:raise ValueError('Pinned GPU divider array changed')
         text=text.replace(marker,marker+'\n   signal line_div_out,poly_div_out : t_div_array;')
         for kind in ('line','poly'):
+            if not re.search(rf'      div1\s*=> {kind}_div\(0\),',text):continue   # gpu-line-merge: gpu_line has no dividers
             for i in range(1,7):
                 text,count=re.subn(rf'      div{i}\s*=> {kind}_div\({i-1}\),',
                     f'      div{i}_in => {kind}_div({i-1}),\n      div{i}_out => {kind}_div_out({i-1}),',text)

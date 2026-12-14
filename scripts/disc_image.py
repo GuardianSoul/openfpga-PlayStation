@@ -33,6 +33,7 @@ def read_cue(path, *, allow_audio=False):
     index = None
     audio_seen = False
     audio_index = None
+    track3 = None   # timing disc r6 (PREGAP3): TRACK 03 AUDIO after track 2, INDEX 00 then INDEX 01: [index00, index01]
     for line_number, line in enumerate(cue.read_text(encoding='utf-8-sig').splitlines(), 1):
         if not line.strip() or line.lstrip().upper().startswith('REM '):
             continue
@@ -47,6 +48,15 @@ def read_cue(path, *, allow_audio=False):
             track_seen = True
         elif allow_audio and command == 'TRACK' and fields[1:] == ['02', 'AUDIO'] and index is not None and not audio_seen:
             audio_seen = True
+        elif (allow_audio and command == 'TRACK' and fields[1:] == ['03', 'AUDIO'] and audio_index is not None
+              and track3 is None):
+            track3 = []
+        elif (track3 is not None and command == 'INDEX' and len(fields) == 3
+              and fields[1] == ('00', '01')[len(track3)] and len(track3) < 2):
+            match = re.fullmatch(r'(\d+):(\d{2}):(\d{2})', fields[2])
+            if not match or int(match[2]) >= 60 or int(match[3]) >= 75:
+                raise ImageError('Malformed INDEX time')
+            track3.append((int(match[1]) * 60 + int(match[2])) * 75 + int(match[3]))
         elif (command == 'INDEX' and len(fields) == 3 and fields[1] == '01' and track_seen
               and (index is None or (audio_seen and audio_index is None))):
             match = re.fullmatch(r'(\d+):(\d{2}):(\d{2})', fields[2])
@@ -61,7 +71,7 @@ def read_cue(path, *, allow_audio=False):
             else:
                 index = sector
         else:
-            suffix = ' and optional TRACK 02 AUDIO' if allow_audio else ''
+            suffix = ' and optional TRACK 02 AUDIO (+ TRACK 03 AUDIO with INDEX 00 / 01)' if allow_audio else ''
             raise ImageError(f'CUE line {line_number}: expected one FILE, TRACK 01 MODE2/2352{suffix}, each with INDEX 01')
     if filename is None or not track_seen or index is None:
         raise ImageError('Incomplete CUE')
@@ -74,6 +84,8 @@ def read_cue(path, *, allow_audio=False):
         if audio_index is None or not index < audio_index < end:
             raise ImageError('Audio INDEX 01 must follow the data track and leave audio sectors')
         end = audio_index
+        if track3 is not None and (len(track3) != 2 or not audio_index < track3[0] < track3[1] < size // RAW_SECTOR_SIZE):
+            raise ImageError('TRACK 03 needs INDEX 00 then INDEX 01 after track 2, inside the image')
     sectors = end - index
     if sectors <= 0:
         raise ImageError('INDEX 01 is beyond the image')
