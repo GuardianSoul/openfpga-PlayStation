@@ -79,6 +79,23 @@ out.notes = await call('GET', '/notes', '9.9.9.9');
 out.mynotes = await call('GET', '/mynotes', '1.1.1.1');
 await call('POST', '/vote', '8.8.8.8', { game: tekken, version: '0.5.3', status: '' });   // takes the note with it
 out.notesAfter = await call('GET', '/notes', '9.9.9.9');
+// A game that needs an .sbi file: every vote says it was added, and "no" can't vote.
+const ape = 'apeescape|Europe', sbiVote = (ip, status, problem) => call('POST', '/vote', ip, { game: ape, version: '0.5.3', status, problem });
+out.sbiMissing = await sbiVote('6.1.1.1', 'Playable');
+out.sbiJunk = await sbiVote('6.1.1.1', 'Playable', { sbi: 'maybe' });
+out.sbiBelow = await sbiVote('6.1.1.1', "Doesn't boot", { kinds: ['boot'], scene: 'Start', text: 'Stays on a black screen' });
+out.sbiYes = await sbiVote('6.1.1.1', 'Playable', { sbi: 'yes' });
+out.sbiNo = await sbiVote('6.2.2.2', "Doesn't boot", { sbi: 'no', kinds: ['boot'], scene: 'Start', text: 'Stays on a black screen' });
+out.sbiNoteDrops = await call('POST', '/note', '6.1.1.1', { game: ape, version: '0.5.3', how: 'json' });
+out.sbiNoPlayable = await sbiVote('6.2.2.2', 'Playable', { sbi: 'no' });
+out.sbiNoteNo = await call('POST', '/note', '6.1.1.1', { game: ape, version: '0.5.3', how: 'json', sbi: 'no' });
+out.sbiCount = (await call('GET', '/votes', '9.9.9.9')).body[`${ape}|0.5.3`];
+out.sbiNotes = (await call('GET', '/notes', '9.9.9.9')).body[`${ape}|0.5.3`].map((n) => n.sbi).sort();
+out.sbiMine = (await call('GET', '/mynotes', '6.1.1.1')).body[`${ape}|0.5.3`].sbi;
+out.sbiIgnored = await call('POST', '/vote', '6.3.3.3', { game: tekken, version: '0.5.2', status: 'Playable', problem: { how: 'json', sbi: 'no' } });
+out.sbiElsewhere = (await call('GET', '/mynotes', '6.3.3.3')).body[`${tekken}|0.5.2`].sbi;
+for (const [ip, game, version] of [['6.1.1.1', ape, '0.5.3'], ['6.2.2.2', ape, '0.5.3'], ['6.3.3.3', tekken, '0.5.2']])
+  out.sbiWithdrawn = await call('POST', '/vote', ip, { game, version, status: '' });   // takes no answer
 out.versions = await call('GET', '/versions', '9.9.9.9');
 out.latest = await call('GET', '/latest', '9.9.9.9');
 out.mine = await call('GET', '/mine', '1.1.1.1');

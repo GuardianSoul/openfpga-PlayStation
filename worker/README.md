@@ -24,5 +24,17 @@ npx wrangler d1 execute playstation-game-list --remote --file migrations/0001_pr
 npx wrangler deploy
 ```
 
+## Votes on LibCrypt games say the .sbi was added (migration)
+
+`docs/libcrypt.txt` lists the discs that need an `.sbi` file. A vote on one of
+those games must say it was added ("No" is refused); votes from before keep counting. After
+changing that list or `docs/games.tsv`, run `node scripts/make_sbi_games.mjs`
+and deploy again. Migration first, then deploy, then publish the page:
+
+```
+npx wrangler d1 execute playstation-game-list --remote --file migrations/0002_sbi.sql
+npx wrangler deploy
+```
+
 `node tests/compat_serve.mjs` serves the page with this worker on an
 in-memory database to try it locally first.

@@ -10,20 +10,25 @@
 //   GET  /latest -> { "<game>|<version>": <newest vote's time, ms> }
 //   GET  /mine  -> { "<game>|<version>": "<status>" }   (this address's votes)
 //   POST /vote  <- { game, version, status, problem }    (status "" withdraws it)
-//   GET  /notes -> { "<game>|<version>": [{ status, how, place, kinds, scene, text, at }] }   (newest first)
-//   GET  /mynotes -> { "<game>|<version>": { how, place, kinds, scene, text } }   (this address's notes)
-//   POST /note  <- { game, version, how, place, kinds, scene, text }   (on your own vote; all empty removes it)
+//   GET  /notes -> { "<game>|<version>": [{ status, how, place, sbi, kinds, scene, text, at }] }   (newest first)
+//   GET  /mynotes -> { "<game>|<version>": { how, place, sbi, kinds, scene, text } }   (this address's notes)
+//   POST /note  <- { game, version, how, place, sbi, kinds, scene, text }   (on your own vote; all empty removes it)
 //
 // A note says how the game was started (HOWS), where it was played (PLACES)
 // and what goes wrong: the kinds of problem (KINDS), where in the game (scene)
 // and, in up to 280 characters, what happens. Links aren't taken.
 // A vote below Playable must say what goes wrong: problem = { kinds, scene,
 // text, how, place } comes with it and is kept as its note (EXPLAINED).
-// Votes from before this rule keep counting.
+// A vote on a game that needs an .sbi file (LibCrypt, SBI_GAMES) must say
+// it was added: problem.sbi = "yes", with any status. Without the file the game
+// can't run right, so "no" is refused.
+// Votes from before these rules keep counting.
 // To remove an unwanted note:
 //   npx wrangler d1 execute playstation-game-list --remote --command "DELETE FROM notes WHERE text LIKE '%...%'"
 //
 // Settings: secret SALT (any long random text).
+
+import { SBI_GAMES } from './sbi_games.js';   // made by scripts/make_sbi_games.mjs
 
 const ORIGIN = 'https://guardiansoul.github.io';
 const REPO = 'GuardianSoul/openfpga-PlayStation';
@@ -119,12 +124,12 @@ async function mine(voter, env) {
 // Everyone's notes, newest first, with the status of the vote they belong to.
 async function notes(env) {
   const { results } = await env.DB.prepare(
-    'SELECT n.game, n.version, v.status, n.how, n.place, n.kinds, n.scene, n.text, n.at FROM notes n JOIN votes v ' +
+    'SELECT n.game, n.version, v.status, n.how, n.place, n.sbi, n.kinds, n.scene, n.text, n.at FROM notes n JOIN votes v ' +
     'ON v.voter = n.voter AND v.game = n.game AND v.version = n.version ORDER BY n.at DESC').all();
   const out = {};
   for (const row of results) {
     const list = (out[`${row.game}|${row.version}`] ||= []);
-    if (list.length < NOTES_SHOWN) list.push({ status: row.status, how: row.how, place: row.place, kinds: kindList(row.kinds),
+    if (list.length < NOTES_SHOWN) list.push({ status: row.status, how: row.how, place: row.place, sbi: row.sbi, kinds: kindList(row.kinds),
                                                scene: row.scene, text: row.text, at: row.at });
   }
   return out;
@@ -133,24 +138,29 @@ async function notes(env) {
 const kindList = (text) => String(text || '').split(',').filter(Boolean);
 
 // A note's fields from a request body; error says what's wrong with them.
-function noteOf(body) {
+// The .sbi answer is kept only for the games that need the file.
+function noteOf(body, game) {
   const how = String(body.how ?? ''), place = String(body.place ?? '');
+  const sbi = SBI_GAMES.has(game) ? String(body.sbi ?? '') : '';
   const kinds = [...new Set((Array.isArray(body.kinds) ? body.kinds : []).map(String))];
   const scene = String(body.scene ?? '').replace(/\s+/g, ' ').trim();
   const text = String(body.text ?? '').replace(/\s+/g, ' ').trim();
   let error = '';
   if (how && !HOWS.includes(how)) error = 'unknown way of starting the game';
   else if (place && !PLACES.includes(place)) error = 'unknown place';
+  else if (sbi && !['yes', 'no'].includes(sbi)) error = 'unknown .sbi answer';
   else if (kinds.some((k) => !KINDS.includes(k))) error = 'unknown kind of problem';
   else if (text.length > NOTE_LENGTH) error = `Keep it under ${NOTE_LENGTH} characters.`;
   else if (scene.length > SCENE_LENGTH) error = `Keep where it happens under ${SCENE_LENGTH} characters.`;
   else if (LINK.test(text) || LINK.test(scene)) error = 'Links aren’t allowed.';
-  return { how, place, kinds, scene, text, error };
+  return { how, place, sbi, kinds, scene, text, error };
 }
 
 // What a vote with this status still has to say, or ''.
-function missing(status, n) {
+function missing(status, n, game) {
   const need = EXPLAINED[status] || [];
+  if (SBI_GAMES.has(game) && n.sbi === 'no') return 'This game needs its .sbi file. Add it to the game first, then vote.';
+  if (SBI_GAMES.has(game) && !n.sbi) return 'Say if you added the .sbi file.';
   if (need.includes('kinds') && !n.kinds.length) return 'Pick what goes wrong.';
   if (need.includes('scene') && !n.scene) return 'Say where in the game it happens.';
   if (need.includes('text') && n.text.length < MIN_TEXT) return 'Say what you see or hear.';
@@ -158,16 +168,16 @@ function missing(status, n) {
 }
 
 async function saveNote(voter, game, version, n, now, env) {
-  await env.DB.prepare('INSERT INTO notes (voter, game, version, how, place, kinds, scene, text, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
-    'ON CONFLICT (voter, game, version) DO UPDATE SET how = excluded.how, place = excluded.place, kinds = excluded.kinds, ' +
+  await env.DB.prepare('INSERT INTO notes (voter, game, version, how, place, sbi, kinds, scene, text, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+    'ON CONFLICT (voter, game, version) DO UPDATE SET how = excluded.how, place = excluded.place, sbi = excluded.sbi, kinds = excluded.kinds, ' +
     'scene = excluded.scene, text = excluded.text, at = excluded.at')
-    .bind(voter, game, version, n.how, n.place, n.kinds.join(','), n.scene, n.text, now).run();
+    .bind(voter, game, version, n.how, n.place, n.sbi, n.kinds.join(','), n.scene, n.text, now).run();
 }
 
 async function myNotes(voter, env) {
-  const { results } = await env.DB.prepare('SELECT game, version, how, place, kinds, scene, text FROM notes WHERE voter = ?').bind(voter).all();
+  const { results } = await env.DB.prepare('SELECT game, version, how, place, sbi, kinds, scene, text FROM notes WHERE voter = ?').bind(voter).all();
   return Object.fromEntries(results.map((row) => [`${row.game}|${row.version}`,
-    { how: row.how, place: row.place, kinds: kindList(row.kinds), scene: row.scene, text: row.text }]));
+    { how: row.how, place: row.place, sbi: row.sbi, kinds: kindList(row.kinds), scene: row.scene, text: row.text }]));
 }
 
 async function note(request, voter, env) {
@@ -175,19 +185,19 @@ async function note(request, voter, env) {
   try { body = await request.json(); } catch (e) { return answer({ error: 'bad request' }, 400); }
   const game = String(body.game || ''), version = String(body.version || '');
   if (!GAME.test(game)) return answer({ error: 'unknown game' }, 400);
-  const n = noteOf(body);
+  const n = noteOf(body, game);
   if (n.error) return answer({ error: n.error }, 400);
   const own = await env.DB.prepare('SELECT status FROM votes WHERE voter = ? AND game = ? AND version = ?')
     .bind(voter, game, version).first();
   if (!own) return answer({ error: 'Vote first, then add a note.' }, 400);
   // A vote below Playable keeps saying what goes wrong.
-  const gap = missing(own.status, n);
+  const gap = missing(own.status, n, game);
   if (gap) return answer({ error: gap }, 400);
   const now = Date.now();
   const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM notes WHERE voter = ? AND at > ?')
     .bind(voter, now - 3600000).first();
   if (recent && recent.n >= HOURLY_LIMIT) return answer({ error: 'Too many notes in an hour; try again later.' }, 429);
-  if (n.how || n.place || n.kinds.length || n.scene || n.text) await saveNote(voter, game, version, n, now, env);
+  if (n.how || n.place || n.sbi || n.kinds.length || n.scene || n.text) await saveNote(voter, game, version, n, now, env);
   else await env.DB.prepare('DELETE FROM notes WHERE voter = ? AND game = ? AND version = ?').bind(voter, game, version).run();
   return answer({ ok: true });
 }
@@ -200,9 +210,9 @@ async function vote(request, voter, env, fetchImpl) {
   if (!(await isReleased(version, fetchImpl))) return answer({ error: `core ${version} isn't a released version` }, 400);
   if (status && !STATUSES.includes(status)) return answer({ error: 'unknown status' }, 400);
   // Below Playable, the vote says what goes wrong, where and what happens.
-  const n = body.problem ? noteOf(body.problem) : null;
+  const n = body.problem ? noteOf(body.problem, game) : null;
   if (n?.error) return answer({ error: n.error }, 400);
-  const gap = status && missing(status, n || noteOf({}));
+  const gap = status && missing(status, n || noteOf({}, game), game);
   if (gap) return answer({ error: gap }, 400);
   const now = Date.now();
   const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM votes WHERE voter = ? AND at > ?')
@@ -212,7 +222,7 @@ async function vote(request, voter, env, fetchImpl) {
     await env.DB.prepare('INSERT INTO votes (voter, game, version, status, at) VALUES (?, ?, ?, ?, ?) ' +
       'ON CONFLICT (voter, game, version) DO UPDATE SET status = excluded.status, at = excluded.at')
       .bind(voter, game, version, status, now).run();
-    if (n && (n.how || n.place || n.kinds.length || n.scene || n.text)) await saveNote(voter, game, version, n, now, env);
+    if (n && (n.how || n.place || n.sbi || n.kinds.length || n.scene || n.text)) await saveNote(voter, game, version, n, now, env);
   } else {
     await env.DB.prepare('DELETE FROM votes WHERE voter = ? AND game = ? AND version = ?').bind(voter, game, version).run();
     await env.DB.prepare('DELETE FROM notes WHERE voter = ? AND game = ? AND version = ?').bind(voter, game, version).run();

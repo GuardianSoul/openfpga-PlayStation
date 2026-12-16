@@ -88,8 +88,11 @@
   const kindLabel = (id) => (KINDS.find((k) => k[0] === id) || [id, id, id])[2];
 
   // What a problem ({ kinds, scene, text }) with this status still has to say, or ''.
-  function missing(status, problem) {
+  // sbi: the game needs an .sbi file, so any vote must say it was added (p.sbi "yes"); "no" can't vote.
+  function missing(status, problem, sbi = false) {
     const need = EXPLAINED[status] || [], p = problem || {};
+    if (status && sbi && p.sbi === 'no') return 'This game needs its .sbi file. Add it to the game first, then vote.';
+    if (status && sbi && p.sbi !== 'yes') return 'Say if you added the .sbi file.';
     if (need.includes('kinds') && !(p.kinds || []).length) return 'Pick what goes wrong.';
     if (need.includes('scene') && !String(p.scene || '').trim()) return 'Say where in the game it happens.';
     if (need.includes('text') && String(p.text || '').trim().length < MIN_TEXT) return 'Say what you see or hear.';
@@ -140,7 +143,9 @@
   }
 
   // games.tsv: "serial<TAB>redump name" lines; # starts a comment.
-  function loadGames(text) {
+  // libcrypt.txt: serials of the discs that need an .sbi file. A game with any of
+  // them gets sbi: true, and noSbi lists its serials that do without.
+  function loadGames(text, libcrypt = '') {
     const bySerial = new Map(), byKey = new Map(), byName = new Map();
     for (const line of String(text || '').split('\n')) {
       if (!line || line[0] === '#') continue;
@@ -161,6 +166,11 @@
       if (!dump.serials.includes(serial)) dump.serials.push(serial);
       const disc = /\((?:disc|cd)\s*(\d+)\)/i.exec(full);
       if (disc) game.discs = Math.max(game.discs, Number(disc[1]));
+    }
+    const isProtected = new Set(String(libcrypt || '').split('\n').map((l) => l.trim()).filter((l) => l && l[0] !== '#'));
+    for (const game of byKey.values()) {
+      game.sbi = game.serials.some((s) => isProtected.has(s));
+      game.noSbi = game.sbi ? game.serials.filter((s) => !isProtected.has(s)) : [];
     }
     return { bySerial, byKey, byName };
   }
@@ -453,7 +463,7 @@
   }
 
   // Players' notes: how they started the game and what goes wrong.
-  // { "<key>|<version>": [{ status, how, place, text, at }] }, newest first.
+  // { "<key>|<version>": [{ status, how, place, sbi, text, at }] }, newest first.
   async function fetchNotes(fetchImpl = fetch, base = VOTES) {
     const response = await fetchImpl(`${base}/notes`, { cache: 'no-cache' });
     return response.ok ? response.json() : {};
@@ -464,7 +474,7 @@
     return response.ok ? response.json() : {};
   }
 
-  // note: { how: "json", "cue" or "other"; place: "handheld", "dock" or "both"; kinds; scene; text }; all empty removes it.
+  // note: { how: "json", "cue" or "other"; place: "handheld", "dock" or "both"; sbi: "yes"; kinds; scene; text }; all empty removes it.
   async function sendNote(game, version, note, fetchImpl = fetch, base = VOTES) {
     const response = await fetchImpl(`${base}/note`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ game, version, ...note }),
@@ -477,7 +487,8 @@
     return response.ok ? response.json() : {};
   }
 
-  // status "" withdraws the vote. Below Playable, problem ({ kinds, scene, text, how, place }) says what goes wrong.
+  // status "" withdraws the vote. Below Playable, problem ({ kinds, scene, text, how, place, sbi }) says what goes wrong;
+  // for a game that needs an .sbi file it always says that was added.
   async function sendVote(game, version, status, problem, fetchImpl = fetch, base = VOTES) {
     const response = await fetchImpl(`${base}/vote`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ game, version, status, problem }),

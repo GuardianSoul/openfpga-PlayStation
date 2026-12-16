@@ -10,15 +10,18 @@ CREATE TABLE IF NOT EXISTS votes (
 CREATE INDEX IF NOT EXISTS votes_by_time ON votes (voter, at);
 
 -- What a voter adds to their vote: how they started the game, where they
--- played it (handheld or Dock) and, below Playable, what goes wrong: kinds
+-- played it (handheld or Dock), if they added the .sbi file ("yes",
+-- only for games that need one) and, below Playable, what goes wrong: kinds
 -- (comma-separated), scene (where in the game) and text. Removed with the vote.
--- An existing database gets kinds and scene from migrations/0001_problems.sql.
+-- An existing database gets kinds and scene from migrations/0001_problems.sql
+-- and sbi from migrations/0002_sbi.sql.
 CREATE TABLE IF NOT EXISTS notes (
   voter TEXT NOT NULL,
   game TEXT NOT NULL,
   version TEXT NOT NULL,
   how TEXT NOT NULL,
   place TEXT NOT NULL,
+  sbi TEXT NOT NULL DEFAULT '',
   kinds TEXT NOT NULL DEFAULT '',
   scene TEXT NOT NULL DEFAULT '',
   text TEXT NOT NULL,

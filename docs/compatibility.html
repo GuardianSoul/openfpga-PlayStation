@@ -102,6 +102,9 @@
   .where-line { margin: 0 0 2px; font-weight: 600; }
   .where-line span { font: 650 10.5px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
                      letter-spacing: 0.1em; color: var(--accent); margin-right: 6px; }
+  .sbi { display: inline-block; font-size: 0.72rem; font-weight: 650; white-space: nowrap; padding: 1px 8px; margin-left: 4px; border-radius: 999px; vertical-align: 1px;
+         color: var(--link); border: 1px solid color-mix(in srgb, var(--link) 55%, transparent); }
+  .sbi-line { margin: 0 0 12px; font-size: 0.92rem; }
   .reports li.vague { opacity: 0.75; }
   /* Older versions' reports: folded away under a small toggle. */
   button.older { background: transparent; color: var(--link); height: auto; padding: 2px 0; margin: 0 0 12px; font-size: 0.85rem; font-weight: 650; }
@@ -154,7 +157,8 @@
 
   <section class="panel">
     <h2>Games</h2>
-    <p class="muted" id="find-note">Vote how your games run; below Playable, say what goes wrong and where. Missing a game? Search for it to add it. Only vote for games started from a game file (.json) made as in the
+    <p class="muted" id="find-note">Vote how your games run; below Playable, say what goes wrong and where. Missing a game? Search for it to add it.
+      Games marked <span class="sbi">.sbi needed</span> are copy protected: add that file next to the disc image before you vote. Only vote for games started from a game file (.json) made as in the
       <a href="https://github.com/GuardianSoul/openfpga-PlayStation#setup">Setup</a>.</p>
     <div class="toolbar">
       <div class="row search">
@@ -197,9 +201,10 @@
     <a href="https://github.com/GuardianSoul/openfpga-PlayStation">source and README</a> ·
     <a href="./">SD card helper</a>. Game names and serials come from
     <a href="https://github.com/libretro/libretro-database">libretro-database</a>
-    (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>), which builds on redump.org.</footer>
+    (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>), which builds on redump.org.
+    Which discs need an .sbi file comes from <a href="http://redump.org/discs/system/psx/libcrypt/2/">redump.org</a>.</footer>
 </main>
-<script src="compat.js?v=4"></script>
+<script src="compat.js?v=5"></script>
 <script>
 (function () {
   'use strict';
@@ -217,6 +222,15 @@
   const ownNote = new Map();   // the note this visitor just saved, shown in the list until a reload   // a note being typed, kept while the list redraws
   const HOWS = [['json', 'Game file (.json)'], ['cue', 'The .cue file'], ['other', 'Something else']];
   const PLACES = [['handheld', 'Handheld'], ['dock', 'Dock'], ['both', 'Both']];
+  const SBI = [['yes', 'Yes'], ['no', 'No']];
+  const SBI_HELP = 'https://github.com/GuardianSoul/openfpga-PlayStation#setup';
+  const needsSbi = (key) => Boolean(games?.byKey.get(key)?.sbi);
+  const sbiTag = (game) => (game?.sbi ? ' <span class="sbi">.sbi needed</span>' : '');
+  // Says for every known game whether its disc needs an .sbi file.
+  const sbiLine = (game) => !game ? '' : `<p class="sbi-line">` + (game.sbi
+    ? `<b>Needs an .sbi file.</b> This game is copy protected; without the file it can freeze. <a href="${SBI_HELP}" target="_blank" rel="noopener">How to add it</a>.` +
+      (game.noSbi.length ? ` Not needed for <span class="serial">${escape(game.noSbi.join(', '))}</span>.` : '')
+    : '<span class="muted">No .sbi file needed.</span>') + '</p>';
   const PLACEHOLDERS = { where: 'For example: disc 2, the Forgotten Capital', far: 'For example: the title screen and the first town',
                          what: 'For example: polygons flicker when the camera turns; the music stops after the first battle' };
   const pending = new Map();   // game key → a status below Playable picked but not sent until it says what goes wrong
@@ -266,7 +280,7 @@
     const found = query.length < 2 || $('status').value ? [] :
       Compat.search(games, query, $('region').value, 20).filter((g) => !listed.has(g.key)).slice(0, 10);
     $('more-title').classList.toggle('hidden', !found.length);
-    $('matches').innerHTML = found.map((g) => `<li><span>${escape(g.name)} <span class="muted">(${escape(g.region)})</span><br>` +
+    $('matches').innerHTML = found.map((g) => `<li><span>${escape(g.name)} <span class="muted">(${escape(g.region)})</span>${sbiTag(g)}<br>` +
       `<span class="serial">${escape(g.serials.slice(0, 4).join(', '))}${g.serials.length > 4 ? ', …' : ''}</span></span>` +
       `<button class="open" data-key="${escape(g.key)}">${voting ? 'Vote' : 'Show'}</button></li>`).join('');
   }
@@ -301,7 +315,7 @@
     if (!data.versions?.length) return '<p class="muted">Voting is unavailable right now; try again later.</p>';
     const counts = votes[`${e.key}|${v}`] || {}, chosen = mine[`${e.key}|${v}`], picked = pending.get(e.key);
     const shown = picked || chosen;
-    const note = notes.get(e.key) || (picked ? 'Say what goes wrong to send your vote.'
+    const note = notes.get(e.key) || (picked ? (Compat.EXPLAINED[picked] ? 'Say what goes wrong to send your vote.' : 'Say if you added the .sbi file to send your vote.')
       : chosen ? 'Your vote is in. Tap it again to take it back.' : 'Tap how it runs for you.');
     return `<p class="vote-title">How does it run on the latest core (${escape(v)})?</p>` +
       `<div class="chips">` + Compat.STATUSES.map((s) => `<button class="chip ${CLASSES[s]}" data-key="${escape(e.key)}" ` +
@@ -325,8 +339,9 @@
       `placeholder="${escape(chosen === 'Boots' ? PLACEHOLDERS.far : PLACEHOLDERS.where)}" value="${escape(draft.scene || '')}">` +
       `<p>What do you see or hear?</p><textarea name="text" maxlength="280" placeholder="${escape(PLACEHOLDERS.what)}">` +
       `${escape(draft.text || '')}</textarea>` : '';
-    const label = sending ? 'Send vote' : own.how || own.place || own.text || own.scene ? 'Update note' : 'Add note';
-    return `<form class="add-note" data-key="${escape(e.key)}" data-status="${escape(chosen)}"${sending ? ' data-sending="1"' : ''}>` + problem +
+    const sbi = needsSbi(e.key) ? `<p>Did you add the .sbi file?</p><div class="hows">${radios(e.game?.noSbi.length ? [['yes', 'Yes, or my disc doesn’t need it'], SBI[1]] : SBI, 'sbi', draft.sbi)}</div>` : '';
+    const label = sending ? 'Send vote' : own.how || own.place || own.sbi || own.text || own.scene ? 'Update note' : 'Add note';
+    return `<form class="add-note" data-key="${escape(e.key)}" data-status="${escape(chosen)}"${sending ? ' data-sending="1"' : ''}>` + sbi + problem +
       (HOWS.length ? `<p>How did you start it?</p><div class="hows">${radios(HOWS, 'how', draft.how)}</div>` : '') +
       `<p>Where did you play?</p><div class="hows">${radios(PLACES, 'place', draft.place)}</div>` +
       `<div class="row"><button type="submit">${label}</button>${sending ? '<button type="button" class="plain cancel">Cancel</button>' : ''}` +
@@ -339,13 +354,15 @@
     const all = versions.flatMap((v) => (playerNotes[`${e.key}|${v}`] || []).map((n) => ({ ...n, version: v })));
     if (!all.length) return '';
     const short = { json: '.json', cue: '.cue', other: 'Other way', handheld: 'Handheld', dock: 'Dock', both: 'Handheld + Dock' };
+    const sbiShort = { yes: 'With .sbi' };
     // How players ran it, as small tags with counts.
-    const facts = [...HOWS, ...PLACES].map(([value]) => [value, all.filter((n) => n.how === value || n.place === value).length])
-      .filter(([, n]) => n).map(([value, n]) => `<span class="fact">${escape(short[value])} <b>${n}</b></span>`).join('');
+    const facts = [[sbiShort.yes, all.filter((n) => n.sbi === 'yes').length],
+      ...[...HOWS, ...PLACES].map(([value]) => [short[value], all.filter((n) => n.how === value || n.place === value).length])]
+      .filter(([, n]) => n).map(([label, n]) => `<span class="fact">${escape(label)} <b>${n}</b></span>`).join('');
     const day = (at) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
     const items = all.filter((n) => n.text || n.scene).slice(0, 10).map((n) => {
       const meta = [`<span class="dot ${CLASSES[n.status] || 's-unknown'}"></span>${escape(n.status)}`,
-        ...[n.how, n.place].filter(Boolean).map((x) => escape(short[x])),
+        ...(sbiShort[n.sbi] ? [escape(sbiShort[n.sbi])] : []), ...[n.how, n.place].filter(Boolean).map((x) => escape(short[x])),
         ...(n.version !== version() ? [`core ${escape(n.version)}`] : []), day(n.at)].join(' · ');
       return `<li>${kindTags(n.kinds)}${n.scene ? `<p class="where-line"><span>WHERE</span>${escape(n.scene)}</p>` : ''}` +
         `${n.text ? `<p>${escape(n.text)}</p>` : ''}<div class="meta">${meta}</div></li>`;
@@ -357,14 +374,14 @@
   // The note form's fields.
   function readForm(form) {
     const pick = (name) => form.querySelector(`input[data-field="${name}"]:checked`)?.value || '';
-    return { how: pick('how'), place: pick('place'),
+    return { how: pick('how'), place: pick('place'), sbi: pick('sbi'),
              kinds: [...form.querySelectorAll('input[data-field="kinds"]:checked')].map((i) => i.value),
              scene: (form.elements.scene?.value || '').trim(), text: (form.elements.text?.value || '').trim() };
   }
 
   async function saveNote(form) {
     const key = form.dataset.key, v = version(), k = `${key}|${v}`, note = readForm(form);
-    const gap = Compat.missing(form.dataset.status, note);
+    const gap = Compat.missing(form.dataset.status, note, needsSbi(key));
     if (gap) {
       drafts.set(k, note);
       notes.set(`note|${k}`, `<span class="need">${escape(gap)}</span>`);
@@ -448,9 +465,9 @@
         (open ? `<ul class="reports plain older-list">${older.slice(0, 10).map(item).join('')}</ul>` : '') : '';
       const total = Object.values(votes[`${e.key}|${e.version}`] || {}).reduce((a, b) => a + b, 0);
       return `<details id="${id(e.key || e.name)}" data-key="${escape(e.key)}"${opened.has(e.key) ? ' open' : ''}>` +
-        `<summary><span class="name">${escape(e.name)} <span class="muted">${escape(e.region)}` +
+        `<summary><span class="name">${escape(e.name)}${sbiTag(e.game)} <span class="muted">${escape(e.region)}` +
         `${e.version && e.version !== version() && !core ? (e.region ? ' · ' : '') + 'on core ' + escape(e.version) : ''}${total ? ' · ' + total + (total === 1 ? ' vote' : ' votes') : ''}` +
-        `</span>${kindTags(kindsOf(e))}</span>${badge(e.status)}</summary>` + voteBlock(e) +
+        `</span>${kindTags(kindsOf(e))}</span>${badge(e.status)}</summary>` + sbiLine(e.game) + voteBlock(e) +
         (reports ? `<ul class="reports plain">${reports}</ul>` : '') + olderBlock + problemLinks(e) + '</details>';
     }).join('');
     const rated = core ? entries.filter(voted) : entries;
@@ -469,12 +486,13 @@
     showMatches();
   }
 
-  // A tap on a status. Below Playable the vote waits until the form says what goes wrong.
+  // A tap on a status. Below Playable the vote waits until the form says what goes wrong,
+  // and for a game that needs an .sbi file until it says if that was added.
   function tapStatus(button) {
     const key = button.dataset.key, k = `${key}|${version()}`, status = button.dataset.status;
     if (pending.get(key) === status) { pending.delete(key); notes.delete(key); return showList(); }
     if (mine[k] === status) return castVote(key, '');   // a second tap withdraws
-    if (Compat.EXPLAINED[status]) {
+    if (Compat.EXPLAINED[status] || needsSbi(key)) {
       pending.set(key, status);
       notes.delete(key);
       return showList();
@@ -493,6 +511,7 @@
       if (status) counts[status] = (counts[status] || 0) + 1;
       mine[k] = status;
       pending.delete(key);
+      notes.delete(`note|${k}`);
       if (status) latest[k] = Date.now();
       // A note goes with its vote: it follows a new status and leaves with a withdrawn vote.
       const said = ownNote.get(k);
@@ -559,8 +578,9 @@
 
 
   (async () => {
-    const [gameText, seeds, versions, reports, counts, own, times, saidNotes, ownNotes] = await Promise.all([
+    const [gameText, libcrypt, seeds, versions, reports, counts, own, times, saidNotes, ownNotes] = await Promise.all([
       fetch('games.tsv').then((r) => (r.ok ? r.text() : '')).catch(() => ''),
+      fetch('libcrypt.txt').then((r) => (r.ok ? r.text() : '')).catch(() => ''),
       fetch('compatibility.json').then((r) => (r.ok ? r.json() : [])).catch(() => []),
       Compat.fetchVersions().catch(() => null),
       issues().catch(() => []),
@@ -570,7 +590,7 @@
       voting ? Compat.fetchNotes().catch(() => ({})) : {},
       voting ? Compat.fetchMyNotes().catch(() => ({})) : {},
     ]);
-    games = gameText ? Compat.loadGames(gameText) : null;
+    games = gameText ? Compat.loadGames(gameText, libcrypt) : null;
     data = { issues: reports, seeds, versions };
     for (const v of versions || []) $('core').append(new Option(`Core ${v}`, v));
     votes = counts; mine = own; latest = times; playerNotes = saidNotes; myNotes = ownNotes;

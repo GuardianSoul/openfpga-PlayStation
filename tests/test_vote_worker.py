@@ -42,15 +42,27 @@ class VoteWorker(unittest.TestCase):
         self.assertEqual([(n['status'], n['how'], n['place'], n['kinds'], n['scene'], n['text']) for n in listed],
                          [('Playable', 'cue', '', [], '', ''), ('Minor issues', 'json', 'dock', ['audio'], 'Stage 2', 'Music stops in stage 2')])
         self.assertEqual(out['mynotes']['body'],
-                         {'tekken3|USA|0.5.3': {'how': 'json', 'place': 'dock', 'kinds': ['audio'], 'scene': 'Stage 2',
+                         {'tekken3|USA|0.5.3': {'how': 'json', 'place': 'dock', 'sbi': '', 'kinds': ['audio'], 'scene': 'Stage 2',
                                                 'text': 'Music stops in stage 2'}})
         # Votes from before the rule still count, with or without a description.
         self.assertEqual(out['oldVotes'], {'Major issues': 2, "Doesn't boot": 1})
         self.assertEqual(len(out['notesAfter']['body']['tekken3|USA|0.5.3']), 1)
         self.assertEqual(out['afterVote'], {'Boots': 1, 'Minor issues': 1, 'Playable': 1})
         self.assertEqual((out['downPlain'], out['downJunk']), (200, 400))
+        # A game that needs an .sbi file takes no vote without the file.
+        for refused in ('sbiMissing', 'sbiJunk', 'sbiBelow', 'sbiNoteDrops', 'sbiNo', 'sbiNoPlayable', 'sbiNoteNo'):
+            self.assertEqual(out[refused]['status'], 400, refused)
+        for taken in ('sbiYes', 'sbiIgnored', 'sbiWithdrawn'):
+            self.assertEqual(out[taken]['status'], 200, taken)
+        self.assertEqual((out['sbiNotes'], out['sbiMine'], out['sbiElsewhere']), (['yes'], 'yes', ''))
+        self.assertIn('needs its .sbi file', out['sbiNo']['body']['error'])
+        self.assertEqual(out['sbiCount'], {'Playable': 1})
         for voter in out['voters']:   # addresses only as a salted hash
             self.assertRegex(voter, '^[0-9a-f]{64}$')
+
+    def test_sbi_games_match_the_list(self):
+        subprocess.run([NODE, str(ROOT/'scripts/make_sbi_games.mjs'), '--check'], check=True, capture_output=True)
+
 
 if __name__ == '__main__':
     unittest.main()
