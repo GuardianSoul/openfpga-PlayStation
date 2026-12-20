@@ -11,10 +11,7 @@ from tool_paths import ROOT, find_tool
 
 
 def tools():
-    ghdl=find_tool('ghdl'); verilator=shutil.which('verilator')
-    if not verilator:
-        path=ROOT/'build/tools/oss-cad-suite/bin/verilator'
-        if path.is_file(): verilator=str(path)
+    ghdl=find_tool('ghdl'); verilator=find_tool('verilator')
     if not ghdl or not verilator: raise SystemExit('GHDL synthesis and Verilator are required')
     return ghdl,verilator
 

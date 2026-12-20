@@ -263,6 +263,18 @@ class BiosCheckTest(unittest.TestCase):
         vm, _ = self.run_loader(self.bios(), None, program=loader(memcard_slot=CARD, table=(0, CARD, 0x20)))
         self.assert_started(vm, [BIOS])
 
+    def test_card_open_that_fails_once(self):
+        # One failed open of an existing card file must not start the game with a new card: the Pocket would write
+        # that over the file. Also when an empty card slot's open faults.
+        card = self.dir/'game.sav'; card.write_bytes(bytes(131072))
+        program = loader(memcard_slot=CARD, table=(0, CARD, 0x20))
+        for soft in ((CARD,), ()):
+            vm = Chip32(program, {BIOS: self.bios(), CARD: card}, soft_open=soft, fail_opens={CARD: 1}); vm.run()
+            self.assert_started(vm, [BIOS, CARD])
+            self.assertEqual(self.opens(vm).count(CARD), 2)
+            vm = Chip32(program, {BIOS: self.bios(), CARD: None}, soft_open=soft); vm.run()   # no file: a new card
+            self.assert_started(vm, [BIOS])
+
     def test_later_run_exits(self):
         regs = [0]*16; regs[13] = 1
         vm, _ = self.run_loader(None, regs=regs)

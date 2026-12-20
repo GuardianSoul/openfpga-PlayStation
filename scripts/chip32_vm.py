@@ -18,12 +18,13 @@ class Halt(Exception):
 
 
 class Chip32:
-    def __init__(self, program, slots, pmp_reads=None, selected_slot=0, regs=None, soft_open=(0x10,), query_declared=()):
+    def __init__(self, program, slots, pmp_reads=None, selected_slot=0, regs=None, soft_open=(0x10,), query_declared=(), fail_opens=None):
         self.ram = bytearray(0x2000)
         self.ram[:len(program)] = program
         self.slots = dict(slots)             # id -> Path or None
         self.soft_open = set(soft_open)      # slots whose empty open does not fault
         self.query_declared = set(query_declared)   # queryslot passes with no file (a fixed-name BIOS slot on hardware: test6b)
+        self.fail_opens = dict(fail_opens or {})    # slot -> how many of its opens fail although its file exists (an SD card that is busy)
         self.pmp_reads = dict(pmp_reads or {})
         self.r = list(regs) if regs else [0]*16
         self.r[0] = selected_slot
@@ -144,6 +145,8 @@ class Chip32:
         if op == 0x56:                                         # open Rx,Ry
             if self.file: return self.fault('file already open')
             path = self.slots.get(r[x])
+            if self.fail_opens.get(r[x]):
+                self.fail_opens[r[x]] -= 1; path = None
             if path is not None and Path(path).is_file():
                 data = Path(path).read_bytes()
                 self.file = [r[x], data, 0]; self.set(y, len(data)); self.zero = True

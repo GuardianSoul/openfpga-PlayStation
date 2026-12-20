@@ -156,8 +156,9 @@ def main():
         packager['output'] = f'Assets/{PLATFORM}/{AUTHOR}.PlayStation'
         write('instance-packager.json', packager)
     # Enable DualShock needs a restart; Controller Mode (--analog-setting) switches at once.
-    names = {v['name'] for v in load('interact.json')['interact']['variables']}
-    dualshock = ' A change to Enable DualShock takes effect when the game starts.' if 'Enable DualShock' in names else ''
+    # So does vo_method3's check of the same name (id 55): only the old one, id 20, waits for the next start.
+    old_check = any(v['name'] == 'Enable DualShock' and v['id'] == 20 for v in load('interact.json')['interact']['variables'])
+    dualshock = ' A change to Enable DualShock takes effect when the game starts.' if old_check else ''
     (core/'info.txt').write_text(INFO.format(author=AUTHOR, repo=REPO, dualshock=dualshock))
 
     notices = core/'licenses'; shutil.rmtree(notices, ignore_errors=True); notices.mkdir()

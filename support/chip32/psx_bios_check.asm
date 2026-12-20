@@ -312,22 +312,33 @@ ispal_done:
 
                 // The memory card: loaded when its file exists. The table
                 // pass has its size; a card slot outside the table is opened
-                // to find out.
+                // to find out, and so is one the table pass found empty: an
+                // SD card that fails one open (after a core switch or a save
+                // write-back) must not count as "no card file", because the
+                // core then makes a new card and the Pocket writes that over
+                // the good file (docs/card-unload-guard.md).
                 ld r1,#memcard_slot
                 cmp r1,#0xffff
                 jp z,start_core
                 ld.l r2,(card_size)
                 cmp r2,#0
-                jp z,start_core
+                jp z,card_open
                 cmp r2,#0xffffffff
                 jp nz,card_load
+card_open:
+                ld r11,#2                   // in case an empty card slot's open faults
                 open r1,r2
-                jp nz,start_core
+                jp nz,card_none
+                ld r11,#0
                 close
+                cmp r2,#0
+                jp z,start_core
 card_load:
                 loadf r1
                 jp nz,card_error
 
+card_none:
+                ld r11,#0
 start_core:
                 // After every table write (BIOS sizes come from the passes).
                 ld r1,#send_complete
@@ -472,6 +483,8 @@ fail:
 internal_error:
                 cmp r11,#3
                 jp z,bios_none              // the BIOS slot has no file
+                cmp r11,#2
+                jp z,card_none              // the card slot has no file
                 cmp r11,#0
                 jp nz,table_empty           // the slot has no file
                 ld r14,#msg_internal

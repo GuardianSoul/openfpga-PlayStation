@@ -19,6 +19,8 @@ struct PsxCheckpointHost {
     std::array<uint16_t,1176> words{};
     std::array<uint32_t,400> metadata{};
     uint32_t sector_limit=0, index_sector=0, delay=0;
+    uint32_t jit=0, jseed=0, mount_delay=0;   // +disc_mount_delay=N: the disc mounts N clk later (APF cue load)   // +disc_jit=N +disc_jseed=S: per-sector latency delay + hash(S, sector) % N (SD-like; read
+                               // from the command line, so runs restored from one checkpoint can differ)
     std::ifstream image;
     std::ofstream trace;
 
@@ -39,7 +41,7 @@ struct PsxCheckpointHost {
         switch(phase) {
         case WAIT_START:
             if(busy) saw_busy=true;
-            if(saw_busy && !busy && ++start_wait==32) phase=HEADER_ON;
+            if(saw_busy && !busy && ++start_wait==32+mount_delay) phase=HEADER_ON;
             break;
         case HEADER_ON:
             track_addr=header; track_data=metadata[header]; track_write=true;
@@ -63,6 +65,7 @@ struct PsxCheckpointHost {
                 for(unsigned i=0;i<1176;i++) words[i]=raw[i*2]|uint16_t(raw[i*2+1])<<8;
             }
             wait=delay;
+            if(jit) { uint32_t h=jseed*0x9E3779B1u ^ (sectors+1u)*0x85EBCA77u; h^=h>>15; h*=0x2C1B3C6Du; h^=h>>12; wait+=h%jit; }
             if(wait) phase=DELAY;
             else { ack=true; wait=2; phase=ACK_WAIT; }
             break;

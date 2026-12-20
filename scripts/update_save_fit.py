@@ -54,7 +54,9 @@ def _plan(project, lane, new, request, signature, width, what):
     if set(request) != {'before_sha256', 'after_sha256'} or \
             sha(old) != request['before_sha256'] or sha(new) != request['after_sha256']:
         raise ValueError(f'Save firmware source hash mismatch ({what})' if what else 'Save firmware source hash mismatch')
-    before, after = rom_words(old, width), rom_words(new, width)
+    # ss-cd-audio: the extension ROM is 1024 or 2048 bytes (2048: two banks); the fitted file decides, the new one must match
+    depth = EXT_WORDS if width == 40 else (2048 if len(old.read_text().split()) == 2048 else EXT_WORDS)
+    before, after = rom_words(old, width, depth), rom_words(new, width, depth)
     matches = [p for p in (project / 'db').glob('*.hdl.mif') if re.search(signature, p.read_text())]
     if len(matches) != 1:
         raise ValueError(f'Expected exactly one fitted save ROM MIF ({what})' if what else 'Expected exactly one fitted save ROM MIF')

@@ -74,6 +74,8 @@ int main(int argc,char** argv) {
         Driver driver;
         if(!disc_path.empty()) driver.host.open(disc_path,argument(argc,argv,"disc_metadata"),
             number(argc,argv,"disc_sectors",0),number(argc,argv,"disc_index",0),number(argc,argv,"disc_delay",0));
+        driver.host.jit=uint32_t(number(argc,argv,"disc_jit",0)); driver.host.jseed=uint32_t(number(argc,argv,"disc_jseed",0));
+        driver.host.mount_delay=uint32_t(number(argc,argv,"disc_mount_delay",0));
         model->clk1x=model->clk2x=model->clk3x=model->clkvid=1;
         model->reset=1; model->diagnostic=diagnostic;
         model->hasCD=0; model->LIDopen=1; model->capture=0;

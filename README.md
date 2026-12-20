@@ -6,9 +6,27 @@ real PlayStation (a PAL SCPH-5502); see [TIMING.md](TIMING.md).
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/guardiansoul7)
 
-> Most games tried so far play with sound, FMVs and CD music. Some may still glitch or not boot. See the
-> [game list](https://guardiansoul.github.io/openfpga-PlayStation/compatibility.html)
-> and vote how your games run.
+> The [game list](https://guardiansoul.github.io/openfpga-PlayStation/compatibility.html)
+> shows how each game runs on the Pocket. Vote for the games you play, and report any problem you find.
+
+## Features
+
+- **`.cue`/`.bin` disc images**, and `.chd` through the plugin
+- **DualShock** with both analog sticks on the Pocket's buttons
+- **Remappable buttons:** set up the Pocket's buttons the way you like, including the Select shortcuts for L2, R2 and the sticks
+- **Save states and Sleep** with the Pocket's Memories
+- **LibCrypt copy protection:** protected European discs run with their `.sbi` file
+- **Multi-disc games:** swap discs from the menu and the core opens and closes the lid for you; `.m3u` playlists for other disc sets
+- **Fast start:** skip the PlayStation logo, or run the BIOS start-up faster
+- **Game files plugin** for [pupdate, Pocket Sync](https://github.com/GuardianSoul/openfpga-PlayStation-plugin) and [desktop browsers](https://guardiansoul.github.io/openfpga-PlayStation/): puts each game in the Pocket's game list with disc swapping, one memory card per game and LibCrypt support; makes missing `.cue` files and converts `.chd`
+- **Measured against a real PlayStation's timing for cycle accuracy:** CPU, GPU, CD drive and the other chips; [TIMING.md](TIMING.md) shows how close each part is
+- **A CD drive that moves like the real one:** the core simulates the drive's mechanics (the laser moving across the disc, the wait for the disc to turn to the right spot, spin-up and speed changes), so loading and streaming take the time they took on a PlayStation
+- **Turbo Mode** for games that slow down on a real PlayStation
+- **Memory card per game**, kept on the SD card; cards from emulators can be copied in
+- **Picture options:** 4:3 or filling the Pocket's screen, overscan cropping, and the Pocket's screen filters such as CRT
+- **Sharp high-resolution screens** (480i menus and FMVs) with Motion Adaptive, Bob or Weave deinterlacing
+- **Dock support:** play on your TV with two players; controllers with all the PlayStation buttons and two sticks need no shortcuts
+- **[Analogizer](#analogizer) support:** play on a TV or monitor, and use real PlayStation controllers (rumble, NeGcon, mouse, Multitap, GunCon) and memory cards through its SNAC port
 
 ## Setup
 
@@ -156,21 +174,21 @@ left analog stick, or A, B, X or Y for the right analog stick (X up, B
 down, Y left, A right). Tap Select on its own for Select, or hold it alone
 for a quarter of a second to hold Select (for maps shown while it is held). All of this can be changed in [Settings](#settings).
 
-The pad is a DualShock. **Controller Mode** switches it between Digital
-and Analog at any time, like the controller's Analog button, and L3 + R3 +
-Up does too. In Digital the pad stays digital, even when a game asks for
-analog; for games that need the sticks, set it to Analog. A real DualShock
+The pad is a DualShock. **Enable DualShock** switches it between digital
+(off) and analog (on) at any time, like the controller's Analog button, and
+L3 + R3 + Up does too. With it off the pad stays digital, even when a game
+asks for analog; for games that need the sticks, turn it on. A real DualShock
 lets the game switch it to analog; this core does not. Some games keep asking
-in Digital and stutter briefly about twice a second (Ape Escape's title screen);
-set Controller Mode to Analog for those.
+with it off and stutter briefly about twice a second (Ape Escape's title
+screen); turn Enable DualShock on for those.
 Controllers connected to the Dock keep their own L2, R2, L3 and R3.
 
 ### Second controller (Dock)
 
 With the Pocket in the Dock, connect a second controller to play with two
 players. Use one with all the PlayStation buttons and two sticks, because the
-SELECT shortcuts and button settings only work for player 1. Controller Mode
-sets both players to Digital or Analog.
+SELECT shortcuts and button settings only work for player 1. Enable DualShock
+sets both players to digital or analog.
 
 ## Settings
 
@@ -179,13 +197,13 @@ remembers your choices.
 
 | Setting | Choices | What it does |
 | --- | --- | --- |
-| Restart Game | (press it) | Restarts the console with the disc that is in the drive, like the PlayStation's reset button |
+| Restart Game | (press it) | Restarts the console with the disc that is in the drive, like the PlayStation's reset button, with the Boot Mode selected now |
 | Swap Discs | **Disc 1**, Disc 2, Disc 3, Disc 4, Disc 5 | The disc in the drive, for multi-disc games (see [Changing discs](#changing-discs)) |
-| Boot Mode | Normal, **Fast**, Skip Logo | Normal plays the BIOS start-up at the console's speed; Fast runs the BIOS's own start-up faster, so games reach the Sony screen about 2 seconds sooner (the Sony screen and every game keep the console's timing); Skip Logo starts the game without the PlayStation intro |
-| Controller Mode | **Digital**, Analog | The DualShock's mode, switched at once (see [Controls](#controls)) |
+| Boot Mode | Normal, **Fast**, Skip Logo, 8 MB RAM | Normal plays the BIOS start-up at the console's speed; Fast runs the BIOS's own start-up faster, so games reach the Sony screen about 2 seconds sooner (the Sony screen and every game keep the console's timing); Skip Logo starts the game without the PlayStation intro; 8 MB RAM starts like Normal with 8 MB of main memory instead of 2 MB; use it only for the fan translations and homebrew that need it, and keep everything else on Normal, Fast or Skip Logo: it turns off Memories and Sleep and can break regular games |
+| Enable DualShock | On, **Off** | Off is the digital pad, On the DualShock's analog mode; it switches at once (see [Controls](#controls)) |
 | Turbo Mode | On, **Off** | On removes the console's memory, CPU and DMA wait states and the GPU's fill pacing, so games run faster than on a PlayStation; Off keeps the console's timing |
 | Picture Mode | Original, **Crop Overscan**, Fill 10:9, Fill 10:9 + Crop | How the picture fills the screen (see [Picture Mode](#picture-mode)) |
-| Deinterlacing Method | **Bob**, Weave | How high-resolution (480i) screens show: Bob line-doubles each field like a CRT TV; Weave joins the two fields into one picture, sharper when still but with combing when things move |
+| Deinterlacing Method | **Motion Adaptive**, Bob, Weave | How high-resolution (480i) screens show (see [Deinterlacing](#deinterlacing)) |
 | Analogizer: Video | **Off**, RGBS, RGsB, YPbPr, Y/C NTSC, Y/C PAL, RGBHV 31kHz, YPbPr 480p | Video out through an [Analogizer](#analogizer) |
 | Analogizer: Controllers | **Off**, Port 1, Port 2, All Ports | Which controller ports use real PlayStation controllers through the [Analogizer](#analogizer) |
 | Analogizer: Memory Card | On, **Off** | Uses real memory cards through the [Analogizer](#analogizer) instead of the card file on the SD card |
@@ -231,12 +249,15 @@ one with the odd lines and one with the even lines, one after the other.
 The Pocket's screen isn't interlaced, so the core has to turn the fields
 into whole frames. Deinterlacing Method picks how:
 
-- **Bob** (default) shows each field on its own as a whole frame, with
-  every line doubled, like a CRT TV does. Moving pictures stay clean, and
-  the doubled lines are smoothed so still text and menus stay as steady as
-  they can. Fine detail can still flicker slightly.
+- **Motion Adaptive** (default) looks at each part of the picture
+  separately. Parts that stand still, such as menus and text, are shown
+  sharp by joining the two fields. Parts that move show one field with its
+  lines doubled, so they have no comb-like lines but can look a bit softer.
+- **Bob** is the classic Bob, as before 0.6.3: it shows one field at a time
+  with its lines doubled, for the whole picture. No comb-like lines anywhere,
+  but still parts are softer too.
 - **Weave** joins the last two fields into one full-resolution frame, as
-  the core did before 0.5.7. Still pictures are sharpest, but anything that
+  the core did before 0.5.7. Still pictures are sharp, but anything that
   moves between the two fields shows comb-like lines, and some screens
   (such as the Sony screen's fade) can show a thin diagonal line.
 
@@ -346,6 +367,8 @@ What to expect:
   screen can stay black while the core finds the game's disc again, and the
   game can take up to about a minute and a half to appear. Give it that
   time before you press anything or turn the Pocket off.
+- **Memories and Sleep are off with Boot Mode 8 MB RAM.** Saving or loading
+  a Memory shows "State failed" and the game carries on.
 - **Memories are per core, not per game.** The Pocket lists the Memories of
   every PlayStation game together. Loading a Memory from another game is
   refused ("State failed") and the game you are playing carries on.

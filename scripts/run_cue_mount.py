@@ -17,6 +17,13 @@ from tool_paths import ROOT, find_tool
 sys.path.insert(0, str(ROOT/'scripts'))
 from make_pocket_instances import LIBCRYPT_MSF, SECTOR, libcrypt_mask, one_file_plan, parse_cue, track_sizes, track_table
 
+if os.environ.get('CUE_TABLE_INDEX01'):   # the gi lanes (CUE_INDEX01, release062 cd_index01): word 3 of a track = INDEX 01 + 150
+    _track_table = track_table
+    def track_table(tracks, *args, **kwargs):
+        words = _track_table(tracks, *args, **kwargs)
+        for k, (_, index01) in enumerate(tracks): words[4*k + 7] = index01 + 150
+        return words
+
 COMMON = '/Assets/playstation/common/'
 
 

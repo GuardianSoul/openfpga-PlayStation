@@ -21,3 +21,4 @@ local-assets/
 *.sof
 /.agents/
 tests/pocket_sync_host/target/
+/tools/ps1-hwtest/hwtest/tests/sunset_words.h
