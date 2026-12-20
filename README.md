@@ -18,6 +18,7 @@ real PlayStation (a PAL SCPH-5502); see [TIMING.md](TIMING.md).
 - **LibCrypt copy protection:** protected European discs run with their `.sbi` file
 - **Multi-disc games:** swap discs from the menu and the core opens and closes the lid for you; `.m3u` playlists for other disc sets
 - **Fast start:** skip the PlayStation logo, or run the BIOS start-up faster
+- **8 MB RAM mode** for the fan translations and homebrew that need 8 MB of main memory (Memories and Sleep are off in this mode)
 - **Game files plugin** for [pupdate, Pocket Sync](https://github.com/GuardianSoul/openfpga-PlayStation-plugin) and [desktop browsers](https://guardiansoul.github.io/openfpga-PlayStation/): puts each game in the Pocket's game list with disc swapping, one memory card per game and LibCrypt support; makes missing `.cue` files and converts `.chd`
 - **Measured against a real PlayStation's timing for cycle accuracy:** CPU, GPU, CD drive and the other chips; [TIMING.md](TIMING.md) shows how close each part is
 - **A CD drive that moves like the real one:** the core simulates the drive's mechanics (the laser moving across the disc, the wait for the disc to turn to the right spot, spin-up and speed changes), so loading and streaming take the time they took on a PlayStation
