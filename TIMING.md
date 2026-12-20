@@ -46,7 +46,7 @@ Exact checks: 47 of 49 match (0.6.3: 47 of 49).
 | DMAGPU | 18 (94%) | - | scored † |
 | DMALINKEDLIST | 16 (69%) | - | suite values only (no PS1 run yet) |
 | DMAMDECIN | 14 (100%) | - | suite values only (no PS1 run yet) |
-| DMAMDECOUT | - | - | skipped: stopped the Pocket in this run |
+| DMAMDECOUT | 14 (100%) | - | suite values only (no PS1 run yet); run separately on the final build: 12 of 14 rows at the suite's value (from a photo, not in the card totals) |
 | DMAOTCData | 18 (100%) | - | scored † |
 | DMAPARALLEL | 15 (100%) | - | suite values only (no PS1 run yet) |
 | DMASPU | 18 (100%) | - | suite values only (no PS1 run yet) |
