@@ -42,5 +42,6 @@ Pocket core_top.sv and is used under its MIT License:
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-The I2S audio output (psx_audio_i2s.sv, from Adam Gastineau's sound_i2s.sv)
+The I2S audio output (psx_audio_i2s.sv or psx_audio_dense.sv, from Adam
+Gastineau's sound_i2s.sv)
 carries its own MIT license header.

@@ -80,6 +80,25 @@ RETRO_RAM = [(0x8030, 0), (0x8031, 0x2222), (0x8032, 0x3333), (0x8033, 0)]
 CHEAT_RAM = [(0, 0), (1, 0), (0x8000, 0x1234), (0x8001, 0xAB00), (0x8008, 0x5555), (0x8010, 0), (0x8018, 0x7777),
              (0x8020, 0x0103), (0x8028, 0x0100), (0x8029, 0x0110), (0x802A, 0x0120), (0x802B, 0x0130), (0x802C, 0)]
 
+def name_sum(path):
+    """docs/cheat-file.md of CheatManager_Pocket: the sum of a file's name without folder and extension"""
+    h = 0
+    for c in path.rsplit('/', 1)[-1].rsplit('.', 1)[0].encode(): h = (h * 33 + c) & 0xffffffff
+    return h
+
+
+def cheat_bin(ids=('SLUS_005.95', 'SLUS_005.94', 'SLUS_008.94'), platform=b'PS1\0', cut=False, names=None):
+    """docs/cheat-file-format.md: the second game has CHEATS's codes, the others 80010070 4444 (names: the file each is for, '' for any); each has its name for people in front of its codes"""
+    lists = [[(0x80010070, 0x4444)]] * 3
+    lists[1] = [(int(a, 16), int(v, 16)) for l in CHEATS.splitlines() if l[0] not in '#;' for a, v in re.findall(r'\b([0-9A-F]{8})[ +]([0-9A-F]{4})\b', l)]
+    w = lambda *v: b''.join((x & 0xffffffff).to_bytes(4, 'little') for x in v)
+    table, codes, at = b'', b'', 64
+    for i, l, own in zip(ids, lists, names or ('', '', '')):
+        name = (i + ' list').encode().ljust(32, b'\0'); blob = name + b''.join(w(*c) for c in l)
+        table += i.encode().ljust(12, b'\0') + w(name_sum(own) if own else 0) + w(at + 32 * len(ids) + len(codes) + 32, len(l), sum(map(sum, l)) + cut, at + 32 * len(ids) + len(codes)); codes += blob
+    return b'CHT1' + platform + w(at, len(ids), at + len(table) + len(codes), 0, 0, 0) + bytes(at - 32) + table + codes
+
+
 # (name, folder, cue name, cue text, {file: sectors}, expectation[, mode[, other files]])
 # Other files are (name, text or bytes); a "(Disc 2)" cue among them is the
 # menu's Disc 2. A picked .m3u's disc 1 is the first cue among them.
@@ -461,6 +480,10 @@ SIZE_ARGS = {'json-cold-giveup': ['+sizes', '+mountlimit=40000000'], 'json-wake-
 MOUNT_OPENS = {'json-tsz72': 1, 'json-tsz': 1, 'json-tsz-stale': 9, 'json-tsz-cue': 8, 'json-tsz-seg': 1}
 
 
+CHT_GIVES, CHT_BYNAME = set(), set()   # the cases whose PlayStation.bin, other than cheat_bin(), has CHEATS for this game; found by the file's name
+CHT_PATH = False   # scripts/release062/check_cheats.py: the CUE_CHEATS firmware
+
+
 def bench_firmware(work):
     """A copy of rtl/pocket/psx_cue_fw0-3.hex with retry_wait set to BENCH_WAIT; its prefix.
     CUE_FW_DIR (planted fault: another firmware, e.g. the one before the stream retry) names
@@ -515,15 +538,27 @@ def run_case(work, iverilog, vvp, name, folder, cue_name, cue_text, sizes, expec
             for k, fn in enumerate(sizes):
                 if mode == 'json-slots4' and k >= 4: break
                 extra.append(f'+slot{101 + k}={next(i for i, (p, _) in enumerate(files) if p.endswith("/" + fn))}')
-        if ch:
+        if ch and not CHT_PATH:
             extra += ['+cheats', '+cheatcheck=1', f'+slot98={next(i for i, (p, _) in enumerate(files) if p.endswith(".cht"))}']
             ram = RETRO_RAM if 'enable' in next(d for p, d in files if p.endswith('.cht')).decode() else CHEAT_RAM
             (case/'cheatcheck.hex').write_text(''.join(f'{a:08x}\n{v:08x}\n' for a, v in ram) + 'ffffffff\n')
+        if ch and mode == 'json-trk': extra.append('+slot101=0')
         files.append((COMMON + folder + '/Game.json', b'{"instance": {}}\n'))
         if mode == 'json-trk':
             extra.append(f'+trk102={len(files)}')
             files.append((COMMON + folder + '/Game.trk', bytes(1600)))
         picked = len(files) - (2 if mode == 'json-trk' else 1)
+    if ch and CHT_PATH:   # CUE_CHEATS firmware: PlayStation.bin, no slot
+        data = next((d for p, d in files if p.endswith('/PlayStation.bin')), None)
+        files = [('/Assets/cheats/common/PlayStation.bin' if p.endswith('/PlayStation.bin') else COMMON + p.rsplit('/', 1)[1] if p.endswith('/playstation_settings.txt') else p, d) for p, d in files]
+        st = next((d for p, d in files if p.endswith('/playstation_settings.txt')), None)
+        if st is not None:
+            import extras_settings
+            extra.append('+extras=%08x' % int.from_bytes(bytes(extras_settings.parse(st.decode('latin1'))), 'little'))
+        gives = data == cheat_bin() or name in CHT_GIVES
+        ram = CHEAT_RAM if gives else [(0x8000, 0), (0x8038, 0), (0x8020, 0x100)]
+        extra += ['+cheats', '+chtpath', '+cheatcheck=1'] + ([] if gives else ['+nocht']) + (['+nofile'] if data is None else []) + (['+nogetfile'] if 'nopath' in name else []) + (['+lower'] if 'lower' in name else []) + (['+slowname'] if 'slowname' in name else []) + (['+byname'] if name in CHT_BYNAME else []) + (['+cheatrun'] if os.environ.get('CHEAT_RUN') else [])
+        (case/'cheatcheck.hex').write_text(''.join(f'{a:08x}\n{v:08x}\n' for a, v in ram) + 'ffffffff\n')
     blob, meta, paths = bytearray(), [], []
     for path, data in files:
         meta += [len(blob), len(data)]
@@ -569,6 +604,7 @@ MOUNT_FEATURES = {
     'save_hold': '-DSAVE_HOLD',
     'cur_disc_o': '-DDISC_REPORT',
     'psx_hold_cell': '-DCUE_HOLD_CELL',
+    'extras_wr': '-DEXTRAS',
 }
 CASE_FEATURES = {
     'stream-drop': {'-DCMD_ABORT'},

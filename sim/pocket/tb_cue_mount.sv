@@ -68,6 +68,125 @@ module tb_cue_mount;
 
     reg cheats_on=0, vbl_tgl=0, ch_ack=0; reg [15:0] ch_q=0;
     wire ch_tgl, ch_rnw, ch_byte; wire [20:0] ch_addr; wire [15:0] ch_data;
+    // extras-file: the settings word
+    wire extras_wr; wire [31:0] extras_data; reg [31:0] extras_got=0; integer extras_n=0; reg [31:0] extras_want;
+    always @(posedge clk) if(extras_wr===1'b1) begin extras_got<=extras_data; extras_n<=extras_n+1; end
+`ifdef BOOT_SUM
+    // cheats: the CPU's stores to main RAM (bios_write) go past psx_boot_name, which sums the boot name
+    reg bw_ena=0; reg [24:0] bw_addr=0; reg [31:0] bw_data=0; reg [3:0] bw_be=0; reg nd=0; wire [31:0] boot_sum;
+    psx_boot_name boot_name(.clk(clk),.wr(bw_ena),.wr_addr(bw_addr),.wr_data(bw_data),.wr_be(bw_be),
+        .rd(nd && ch_rnw && ch_byte),.rd_addr(ch_addr),.rd_q(ch_q),.sum(boot_sum));
+    task bios_write(input [20:0] a, input [31:0] d, input word); begin
+        @(posedge clk); #1; bw_ena=1; bw_addr={4'd0,a[20:2],2'b00}; bw_be=word ? 4'hf : 4'b0001<<a[1:0]; bw_data=word ? d : {24'h5A3A3B,d[7:0]}<<(8*a[1:0]);
+        if(word) begin mram[a[20:1]]=d[15:0]; mram[a[20:1]+1]=d[31:16]; end
+        else if(a[0]) mram[a[20:1]][15:8]=d[7:0]; else mram[a[20:1]][7:0]=d[7:0];
+        @(posedge clk); #1; bw_ena=0; repeat(40) @(posedge clk);
+    end endtask
+    // The kernel's start: the place cleared with words, one 0 byte, then the name (240 bits, the first letter on top).
+    task bios_clear; for(bi=0;bi<8;bi=bi+1) bios_write(21'h0B8B0+4*bi,0,1); endtask
+    task bios_name(input [239:0] name, input integer upto); begin
+        bios_write(21'h0B8B0,0,0); bj=0;
+        for(bi=0;bi<30 && bj<upto;bi=bi+1) if(name[239-8*bi -: 8]!=0) begin bios_write(21'h0B8B0+bj,name[239-8*bi -: 8],0); bj=bj+1;
+            if(bj==8 && $test$plusargs("slowname")) bios_write(21'h0B8C0,32'h41414141,1); end   // a word written there in the middle of the name is no letter of it
+        if(bj<upto) bios_write(21'h0B8B0+bj,0,0);
+    end endtask
+    // A Memory restores main RAM with words the BIOS does not write one by one.
+    task restore_name(input [255:0] w); for(bi=0;bi<8;bi=bi+1) bios_write(21'h0B8B0+4*bi,{w[231-32*bi -: 8],w[239-32*bi -: 8],w[247-32*bi -: 8],w[255-32*bi -: 8]},1); endtask
+`endif
+    integer bi, bj;
+    // cheats-wake: the save routine runs (a save, a load, a wake); core_top then switches the cheats off (+cheatrun: a tree with that step)
+    reg long_on=0; integer long_n=0, long_s1=1, long_s2=2, long_s3=3;   // +long, below
+    reg saving=0; wire cheat_run=$test$plusargs("cheatrun")!=0;
+    task frames(input integer n, input integer len); for(bi=0;bi<n;bi=bi+1) begin vbl_tgl=!vbl_tgl; repeat(len) @(negedge clk); end endtask
+    // the usual name, and Tomb Raider (Europe)'s way: no backslash, small letters (+lower)
+    wire [239:0] NAME=$test$plusargs("lower") ? "cdrom:slus_005.94;1" : "cdrom:\\SLUS_005.94;1", NEXT="cdrom:\\SLUS_008.94;1";
+`ifdef BOOT_SUM
+    // +wake (check_cheats_wake.py). The core has just started and mounted the disc, as on a wake; the setting is on all the time.
+    // A load never holds the drive (CD_FREEZE stays off), only a save does.
+    integer wk, wa, wn, wc; reg gives;
+    task sums(input [255:0] what); begin wa=cheat_accesses; wn=name_reads; wc=commands; end endtask
+    task load_state; begin   // RAM comes back in parts, for some 100 frames on the Pocket
+        saving=1; repeat(20) @(negedge clk); sums(""); mram['h8000]=0; mram['h8020]=16'h0100;
+        frames(2,300000); restore_name(SAVED); frames(4,300000);
+        if(cheat_accesses!=wa || name_reads!=wn) fail("main RAM accesses while a load puts RAM back");
+        saving=0;
+    end endtask
+    // frames until the codes have run, ten at most; without codes for this game all ten, in which the list is looked for as long
+    task settle; begin wk=0; while(wk<10 && !(gives && mram['h8000]===16'h1234)) begin frames(1,700000); wk=wk+1; end frames(1,300000); end endtask
+    task want(input [255:0] what); if(gives ? mram['h8000]!==16'h1234 : cheat_accesses!=wa) begin $display("%0s: RAM %h, %0d accesses",what,mram['h8000],cheat_accesses-wa); fail("the cheats"); end endtask
+    task wake_checks; begin
+        gives=!$test$plusargs("nocht"); cheats_on=1;
+        // RAM can still hold the name from before the Sleep: it counts only once a load has put it back
+        for(wk=0;wk<8;wk=wk+1) begin mram[21'h05C58+2*wk]={SAVED[239-32*wk -: 8],SAVED[247-32*wk -: 8]}; mram[21'h05C59+2*wk]={SAVED[223-32*wk -: 8],SAVED[231-32*wk -: 8]}; end
+        sums(""); frames(3,400000); bios_clear; frames(2,400000);
+        if(cheat_accesses!=wa || name_reads!=wn || commands!=wc) fail("something was looked for before a load or a game");
+        // +started: the Memory is loaded after the game has started by itself in this fresh core (its cheats are on); +half: while the BIOS
+        // writes the name; else before it (a wake, or a Memory loaded right after the core's start: the same to this block)
+        if($test$plusargs("started")) begin bios_name(NAME,99); settle; want("the game's own start"); end
+        if($test$plusargs("half")) begin bios_name(NAME,14); frames(1,100000); end
+        load_state; if(cue_mounted) check_disc(101,expect_size,nsectors); settle; want("load into a fresh core");
+        if(name_reads-wn!=($test$plusargs("nofile") ? 0 : 32)) begin $display("%0d name reads",name_reads-wn); fail("the name after a wake"); end
+        if($value$plusargs("long=%d",long_frames)) begin
+            if($value$plusargs("longseed=%d",long_s1)) begin long_s2=long_s1*7+3; long_s3=long_s1*11+5; end
+            long_play; end
+        sums(""); frames(3,400000); if(commands!=wc || name_reads!=wn) fail("looked for again after a wake");
+        // a save: the drive held too; the name is still known
+        saving=1; save_hold=1; repeat(20) @(negedge clk); sums(""); frames(3,300000); if(cheat_accesses!=wa) fail("a cheat access during a save"); save_hold=0; saving=0;
+        mram['h8000]=0; frames(2,400000); want("save"); if(commands!=wc || name_reads!=wn) fail("looked for again after a save");
+        load_state; settle; want("load in the running game");
+        // Restart Game: no name, no code; then the BIOS writes it
+        bios_clear; mram['h8000]=0; frames(1,400000); sums(""); frames(2,400000); if(cheat_accesses!=wa || commands!=wc) fail("cheats without a game");
+        bios_name(NAME,99); settle; want("restart after a wake"); if(name_reads!=wn) fail("the name was read after a restart");
+        load_state; settle; want("load after a restart");
+        // a load that begins between two codes stops them
+        if(gives) begin wa=cheat_accesses; vbl_tgl=!vbl_tgl; wk=0; while(cheat_accesses==wa && wk<700000) begin @(negedge clk); wk=wk+1; end saving=1; wa=cheat_accesses; repeat(400000) @(negedge clk);
+            if(cheat_accesses-wa>2) begin $display("%0d accesses",cheat_accesses-wa); fail("the codes ran on into a load"); end saving=0; end
+    end endtask
+`endif
+`ifdef BOOT_SUM
+    // +long=N (check_cheats_wake.py): a game played on after an early load. N frames of any length, the codes in each, while the
+    // drive reads sector after sector at any moment and the card answers as it likes. Each sector must come, and come right.
+    integer long_frames=0, long_ran=0, long_reads=0, long_gap; reg long_end=0;
+    task long_play; begin
+        long_on=1; long_end=0; in_stream=1;
+        fork
+            begin for(long_n=0;long_n<long_frames;long_n=long_n+1) begin
+                    mram['h8000]=0; vbl_tgl=!vbl_tgl; repeat(200000+$unsigned($random(long_s1))%1000000) @(negedge clk);
+                    if(mram['h8000]===16'h1234) long_ran=long_ran+1; end
+                long_end=1; end
+            begin : disc integer ls, li, lj; reg [31:0] lw;
+                while(!long_end) begin
+                    ls=$unsigned($random(long_s3))%nsectors; stream_read(101,ls*2352,32'h24000000,2352); long_reads=long_reads+1;
+                    if(u_error!=0) fail("+long: sector read error");
+                    for(li=0;li<588;li=li+1) begin for(lj=0;lj<4;lj=lj+1) lw[8*lj+:8]=image[ls*2352+4*li+lj]; if(cap[li]!==lw) begin $display("sector %0d of %0d word %0d: got %08x want %08x",ls,nsectors,li,cap[li],lw); fail("+long: sector data"); li=588; end end
+                    long_gap=$unsigned($random(long_s3)); repeat(long_gap[31] ? long_gap[7:0] : long_gap[17:0]) @(negedge clk);
+                end end
+        join
+        long_on=0; $display("mount: long play, %0d frames, the codes in %0d, %0d sectors, lowest stack %h",long_frames,long_ran,long_reads,min_store);
+        if(long_reads<long_frames/2 || long_ran<long_frames*8/10) fail("+long: too little happened");
+    end endtask
+`endif
+`ifdef BOOT_SUM
+    // +onecode=ADDR (check_one_code.py): a list with one code, ADDR 0000. 60 frames: each must make exactly one access, a halfword write of 0000 there.
+    reg [20:0] one_a; integer one_n, one_w, one_seen=0;
+    always @(posedge clk) if($test$plusargs("onecode") && ch_tgl!==ch_ack && ch_ack===one_ack0) begin
+        one_ack0=!ch_ack; one_seen=one_seen+1;
+        if(ch_rnw || ch_byte || ch_addr!==one_a || ch_data!==16'h0000) begin $display("access: read %b byte %b address %h data %h",ch_rnw,ch_byte,ch_addr,ch_data); fail("+onecode: another access"); end end
+    reg one_ack0=0;
+    task one_code; begin
+        if(!$value$plusargs("onecode=%h",one_a)) fail("+onecode=ADDR");
+        cheats_on=1; bios_name(NAME,99);
+        for(one_n=0;one_n<12 && cheat_accesses==0;one_n=one_n+1) begin @(negedge clk); vbl_tgl=!vbl_tgl; repeat(6000000) @(negedge clk); end
+        for(one_n=0;one_n<60;one_n=one_n+1) begin
+            mram[one_a[20:1]]=16'hFFFF; one_w=cheat_accesses; vbl_tgl=!vbl_tgl;
+            if(one_n%10==5) check_disc(101,expect_size,nsectors);   // the disc's reads in between
+            repeat(400000) @(negedge clk);
+            if(cheat_accesses-one_w!=1 || mram[one_a[20:1]]!==16'h0000) begin $display("frame %0d: %0d accesses, RAM %h",one_n,cheat_accesses-one_w,mram[one_a[20:1]]); fail("+onecode: not once per frame"); end
+        end
+        $display("one code: 60 frames, one halfword write of 0000 at %h in each, %0d accesses seen on the port in all",one_a,one_seen);
+    end endtask
+`endif
+    localparam [255:0] SAVED={"cdrom:\\SLUS_005.94;1",96'd0};
     psx_cue_mount #(.LIBCRYPT(LC),.CHEATS(CH),.DEBUG(1),.FIRMWARE0({FW,"0.hex"}),.FIRMWARE1({FW,"1.hex"}),.FIRMWARE2({FW,"2.hex"}),.FIRMWARE3({FW,"3.hex"})) dut(.clk(clk),.reset(reset),.in_menu(in_menu),.allcomplete(allcomplete),.disc_setting(disc_setting),.table_grant(table_grant),.s_allcomplete(s_allcomplete),.bridge_wr(bridge_wr),.bridge_rd(bridge_rd),.bridge_addr(bridge_addr),.bridge_data(bridge_data),
         .struct_rd_data(struct_rd_data),.slot_update(slot_update),.slot_update_id(slot_update_id),.slot_update_size(slot_update_size),
         .s_slot_update(s_slot_update),.s_slot_update_id(s_slot_update_id),.s_slot_update_size(s_slot_update_size),
@@ -85,13 +204,19 @@ module tb_cue_mount;
 `ifdef DISC_REPORT
         .cur_disc_o(cur_disc_o),
 `endif
+`ifdef EXTRAS
+        .extras_wr(extras_wr),.extras_data(extras_data),
+`endif
         .param_struct(param_struct),.resp_struct(resp_struct),.cue_mounted(cue_mounted),.mount_failed(mount_failed),.dbg_words(dbg_words),
-        .cheats_on(cheats_on),.vbl_tgl(vbl_tgl),.ch_ack(ch_ack),.ch_q(ch_q),.ch_tgl(ch_tgl),.ch_rnw(ch_rnw),.ch_byte(ch_byte),
+`ifdef BOOT_SUM
+        .boot_sum(boot_sum),
+`endif
+        .cheats_on(cheats_on && !(saving && cheat_run)),.vbl_tgl(vbl_tgl),.ch_ack(ch_ack),.ch_q(ch_q),.ch_tgl(ch_tgl),.ch_rnw(ch_rnw),.ch_byte(ch_byte),
         .ch_addr(ch_addr),.ch_data(ch_data));
 
     // ---------------- main RAM model (CH) ----------------
     reg [15:0] mram[0:1048575];
-    integer cheat_accesses=0, min_store='h4000;
+    integer cheat_accesses=0, name_reads=0, min_store='h4000;
     initial for(mi=0;mi<1048576;mi=mi+1) mram[mi]=0;
     initial forever begin
         @(posedge clk); #1;
@@ -101,8 +226,13 @@ module tb_cue_mount;
             else if(!ch_byte) mram[ch_addr[20:1]]=ch_data;
             else if(ch_addr[0]) mram[ch_addr[20:1]][15:8]=ch_data[7:0];
             else mram[ch_addr[20:1]][7:0]=ch_data[7:0];
-            cheat_accesses=cheat_accesses+1;
-            repeat(3) @(posedge clk); #1; ch_ack=ch_tgl;
+            if(ch_addr>=21'h0B8B0 && ch_addr<21'h0B8D0) name_reads=name_reads+1; else cheat_accesses=cheat_accesses+1;
+            repeat(3) @(posedge clk); #1;
+`ifdef BOOT_SUM
+            nd=1; @(posedge clk); #1; nd=0;   // cheat_done
+`endif
+            if(!(long_on && long_n==20 && $test$plusargs("lostack"))) ch_ack=ch_tgl;   // +lostack, a fault: one answer never comes
+            else wait(0);
         end
     end
     // the stack (0x3E50-0x3FFF): the lowest firmware store in it
@@ -169,6 +299,7 @@ module tb_cue_mount;
             if($test$plusargs("trace")) $display("%0t cmd kind %0d id %0d off %0d br %08x len %0d",$time,kind,d_id,d_offset,d_bridge,d_length);
             repeat(3) @(negedge clk); d_done=0; d_error=0;
             repeat(5) @(negedge clk);
+            if(long_on) repeat($unsigned($random(long_s2))%((long_s2&7)==0 ? 400000 : 30000)) @(negedge clk);   // +long: a card with moods
             repeat(apf_lat) @(negedge clk);     // +apf_lat=N: a slow answer that still succeeds
             // Drop metadata reads before allcomplete, exactly as the host can on wake.
             if(!s_allcomplete && kind==0 && d_id==mount_drop_slot && d_offset==mount_drop_offset &&
@@ -239,7 +370,7 @@ module tb_cue_mount;
                     if(k==2 && match==255) begin match=f; mform=param_struct!=STRUCT ? (sw ? 5 : 2) : sw; end
                 end
                 bread(param_struct+256,pw); if(pw!=0) fail("openfile flags not 0");
-                if(match==255) d_error=oform ? 4 : 1;
+                if(match==255) d_error=oform ? 4 : 3;   // 3: no such file (Analogue's openfile results; 1 = made)
                 else if(mform!=oform) d_error=4;
                 else slot_of[d_id]=match;
             end
@@ -363,7 +494,7 @@ module tb_cue_mount;
             gt_checks=gt_checks+1;
         end
     endtask
-    integer gt_checks=0;
+    integer gt_checks=0, ch_frames=0, ch_opens=0, ch_cmds=0;
 
     initial begin
         if(!$value$plusargs("base=%s",base)) $fatal(1,"no +base");
@@ -605,7 +736,98 @@ module tb_cue_mount;
             end
         end
         // Cheats (before the pick below, which drops the launched game's list).
-        if($test$plusargs("cheats")) begin
+        // +chtpath (CUE_CHEATS firmware, release062 area061_cheats.py): the codes are in PlayStation.bin
+        // (docs/cheat-file-format.md), read at the first frame with the setting on and a game's boot name in RAM, while
+        // the stream reads the disc; +nocht: no codes for this game. Then the boot name changes: the next game's codes.
+        if($test$plusargs("chtpath")) begin
+            // the first frame reads the settings file (none: one open that fails), the later ones nothing
+            repeat(100000) @(negedge clk); vbl_tgl=!vbl_tgl; repeat(3000000) @(negedge clk);
+            if(cue_mounted) check_disc(101,expect_size,nsectors);
+`ifdef EXTRAS
+            if($value$plusargs("extras=%h",extras_want)) begin
+                if(extras_n!=1 || extras_got!==extras_want) begin $display("settings word %h, %0d writes, want %h",extras_got,extras_n,extras_want); fail("the settings file"); end
+                else $display("cheats: settings word %h",extras_got);
+            end else if(extras_n!=0) fail("a settings word without a file");
+`endif
+`ifdef BOOT_SUM
+            if($test$plusargs("wake")) wake_checks;
+            else if($test$plusargs("onecode")) one_code;
+            else begin
+            mram['h8020]=16'h0100; mi=commands;
+            bios_clear; bios_name(NAME,99);
+            for(mk=0;mk<3;mk=mk+1) begin repeat(100000) @(negedge clk); vbl_tgl=!vbl_tgl; end
+            repeat(100000) @(negedge clk);
+            if(cheat_accesses!=0 || name_reads!=0 || commands!=mi) fail("the cheat list was looked for with the setting off");
+            bios_clear;   // a restart: no name, the BIOS runs
+            cheats_on=1;
+            for(mk=0;mk<2;mk=mk+1) begin @(negedge clk); vbl_tgl=!vbl_tgl; repeat(300000) @(negedge clk); end
+            if(cheat_accesses!=0 || commands!=mi || name_reads!=0) fail("the cheat list was looked for before the game's name");
+            if($test$plusargs("slowname")) begin   // a frame in the middle of the name: looked up, not found, looked up again
+                bios_name(NAME,14); vbl_tgl=!vbl_tgl; repeat(3000000) @(negedge clk);
+                if(cheat_accesses!=0) fail("cheats for half a name");
+            end
+            bios_name(NAME,99); ch_opens=opens;
+            for(ch_frames=0;ch_frames<12 && cheat_accesses==0;ch_frames=ch_frames+1) begin
+                @(negedge clk); vbl_tgl=!vbl_tgl;
+                if(cue_mounted) check_disc(101,expect_size,nsectors);   // the disc's reads go in between
+                repeat($test$plusargs("nocht") ? 300000 : 6000000) @(negedge clk);
+            end
+            for(mi=0;mi<2;mi=mi+1) begin vbl_tgl=!vbl_tgl; repeat(400000) @(negedge clk); end
+            if($test$plusargs("nocht") ? cheat_accesses!=0 : cheat_accesses==0) fail("cheat accesses");
+            if(name_reads!=0) fail("the name was read from the game's RAM");
+            $readmemh({base,"/cheatcheck.hex"},cheatcheck);
+            for(mi=0;mi<64 && cheatcheck[2*mi]!==32'hffffffff;mi=mi+1)
+                if(mram[cheatcheck[2*mi]]!==cheatcheck[2*mi+1][15:0]) begin
+                    $display("cheat RAM halfword %h: got %h want %h",cheatcheck[2*mi],mram[cheatcheck[2*mi]],cheatcheck[2*mi+1][15:0]); fail("cheat RAM"); end
+            if(cue_mounted) check_disc(101,expect_size,nsectors);
+`ifdef SAVE_HOLD
+            save_hold=1; saving=1; repeat(20) @(negedge clk); mi=cheat_accesses;
+            for(mk=0;mk<3;mk=mk+1) begin vbl_tgl=!vbl_tgl; repeat(300000) @(negedge clk); end
+            if(cheat_accesses!=mi) fail("a cheat access while a save held the drive");
+            save_hold=0; saving=0;
+`endif
+            mi=commands; vbl_tgl=!vbl_tgl; repeat(400000) @(negedge clk);
+            if(commands!=mi) fail("the cheat list was read again");
+            if($test$plusargs("nocht") ? cheat_accesses+name_reads!=0 : name_reads!=(cheat_run ? 0 : 32)) fail("main RAM accesses after a save");
+`ifdef SAVE_HOLD
+            // A wake: the core starts again (no sum), the Memory restores the name with words; the drive is held meanwhile
+            // (so it was assumed: the save routine does not hold it in a load. +cheatrun, cheats_wake: it does not here either).
+            save_hold=!cheat_run; saving=1; bios_clear; restore_name(SAVED); vbl_tgl=!vbl_tgl; repeat(100000) @(negedge clk);
+            name_reads=0; cheat_accesses=0; mram['h8000]=0; save_hold=0; saving=0;
+            for(mk=0;mk<4;mk=mk+1) begin vbl_tgl=!vbl_tgl; repeat(2000000) @(negedge clk); end
+            if(name_reads!=($test$plusargs("nofile") ? 0 : 32)) begin $display("%0d name reads after a wake",name_reads); fail("the name after a wake"); end
+            if($test$plusargs("nocht") ? cheat_accesses!=0 : mram['h8000]!==16'h1234) fail("the cheats after a wake");
+`endif
+            if(!$test$plusargs("nocht")) begin   // Enable Cheats off and on in a running game, also over a wake
+                cheats_on=0; repeat(400000) @(negedge clk); mi=cheat_accesses; ch_cmds=commands; mram['h8000]=16'h5555;
+                for(mk=0;mk<3;mk=mk+1) begin vbl_tgl=!vbl_tgl; repeat(400000) @(negedge clk); end
+                if(cheat_accesses!=mi || mram['h8000]!==16'h5555) fail("a cheat ran with Enable Cheats off");
+                cheats_on=1; vbl_tgl=!vbl_tgl; repeat(400000) @(negedge clk);
+                if(commands!=ch_cmds) fail("the cheat list was read for the switch");
+                if(mram['h8000]!==16'h1234) fail("no cheats after Enable Cheats on");
+`ifdef SAVE_HOLD
+                cheats_on=0; save_hold=!cheat_run; saving=1; bios_clear; restore_name(SAVED); vbl_tgl=!vbl_tgl; repeat(100000) @(negedge clk);
+                name_reads=0; mi=cheat_accesses; mram['h8000]=16'h5555; save_hold=0; saving=0;
+                for(mk=0;mk<3;mk=mk+1) begin vbl_tgl=!vbl_tgl; repeat(2000000) @(negedge clk); end
+                if(cheat_accesses!=mi || name_reads!=0 || mram['h8000]!==16'h5555) fail("a cheat ran after a wake with Enable Cheats off");
+                cheats_on=1; for(mk=0;mk<3;mk=mk+1) begin vbl_tgl=!vbl_tgl; repeat(2000000) @(negedge clk); end
+                if(mram['h8000]!==16'h1234) fail("no cheats after a wake and Enable Cheats on");
+`endif
+                $display("cheats: switched off and on");
+            end
+            if(!$test$plusargs("nocht")) begin   // another game started: its codes (80010070 4444), no more of the old ones
+                bios_clear; bios_name(NEXT,99); mram['h8000]=0;
+                for(mk=0;mk<3;mk=mk+1) begin vbl_tgl=!vbl_tgl; repeat(2000000) @(negedge clk); end
+                if($test$plusargs("byname")) begin   // the list is for the started file's name, whatever the disc's code
+                    if(mram['h8038]===16'h4444 || mram['h8000]!==16'h1234) fail("the codes of the file's name after another disc code");
+                end else if(mram['h8038]!==16'h4444 || mram['h8000]!==0) fail("the next game's codes");
+            end
+            end
+`else
+            fail("+chtpath needs psx_cue_mount's boot_sum");
+`endif
+            $display("cheats: %0d main RAM accesses, list after %0d frames, %0d opens",cheat_accesses,ch_frames,opens-ch_opens);
+        end else if($test$plusargs("cheats")) begin
             // initial RAM: a halfword incremented per frame, a byte compared
             mram['h8020]=16'h0100;
             repeat(2000000) @(negedge clk);   // the list is read after the mount
@@ -653,7 +875,7 @@ module tb_cue_mount;
             if((serr!=0 || sopen!=0) && s_gap/10<spause) fail("no pause before a stream read was asked again");
         end
         $display("stack: lowest store %h",min_store);
-        if(min_store<'h3E90) fail("firmware stack within 64 bytes of 0x3E50");
+        if(min_store<(CH ? 'h3E80 : 'h3E90)) fail("firmware stack too near 0x3E50");   // CHEATS: build_cue_fw.py works out its longest chain, 384 bytes
         if(errors==0) $display("PASS"); else $display("%0d errors",errors);
         $finish;
     end

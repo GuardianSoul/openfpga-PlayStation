@@ -95,6 +95,12 @@ module tb_card_chain;
     wire [15:0] cram0_dq_out, cram1_dq_out;
     wire cram0_dq_oe, cram1_dq_oe;
     wire memcard_overflow;   // clk_74a, sticky: a card/save bridge word was dropped (checked in every case)
+    wire ovf_clear;          // save-checksum: the save device clears the slot's overflow at a FINISH write
+`ifndef SAVE_OVERFLOW_CLEAR
+    assign ovf_clear = 1'b0;
+`endif
+    reg core_reset_1x = 1'b1;   // the core's reset as psx_top registers it on clk1x (save device's core_reset)
+    always @(posedge clk1x) core_reset_1x <= !reset_n;
     wire mc_busy, mc_aux_req, mc_aux_we, mc_aux_done, mc_card_write;
     wire [20:0] mc_aux_addr; wire [31:0] mc_aux_din, mc_aux_dout, memcard_rd_data;
     reg [1:0] mc_reset2x = 2'b11;
@@ -108,8 +114,9 @@ module tb_card_chain;
         .bridge_wr_data(bridge_wr_data),.bridge_rd(bridge_rd),.bridge_rd_data(memcard_rd_data),.overflow(memcard_overflow),
         .clk2x(clk2x),.reset_2x(mc_reset2x[1]),
 `ifdef SLOT_OVERFLOW_CLEAR
-        .overflow_clear(1'b0),   // as core_top ties it (slot with the overflow_clear input)
+        .overflow_clear(ovf_clear),
 `endif
+`include "card_chain_slot_ports.svh"   // newer inputs of the slot (run_card_chain.py writes it from the slot's port list)
         .busy(mc_busy),
         .aux_req(mc_aux_req),.aux_we(mc_aux_we),.aux_addr(mc_aux_addr),.aux_din(mc_aux_din),.aux_dout(mc_aux_dout),
         .aux_done(mc_aux_done),.card_write(mc_card_write),.load_done(memcard_load_done));
@@ -121,7 +128,7 @@ module tb_card_chain;
         .bus_addr(save_exp1_addr), .bus_write(save_exp1_write), .bus_dataWrite(save_exp1_dataWrite),
         .bus_dataRead(save_exp1_dataRead), .trap(save_trap), .save_mode(save_mode), .cd_freeze(save_cd_freeze),
         .set_sel(), .set_data(),
-        .timer_flags(12'd0), .gpu_ranges(63'd0),
+        .timer_flags(12'd0), .gpu_ranges(64'd0),
         .clk1x(clk1x), .spu_hold(), .spu_quiet(1'b1), .spu_ss_adr(),
         .spu_ss_wdata(), .spu_ss_rden(), .spu_ss_wren(), .spu_ss_rdata(32'd0),
         .spuram_req(), .spuram_rnw(), .spuram_adr(),
@@ -141,7 +148,9 @@ module tb_card_chain;
 `else
         .disc(2'd0),
 `endif
-        .cd_state(64'd0));
+        .cd_state(64'd0)
+`include "card_chain_save_ports.svh"   // newer ports of the save device (run_card_chain.py writes it from the device's port list)
+        );
     wire vx3_ddr_busy;
     wire [7:0] vx3_ddr_burstcnt;
     wire [24:0] vx3_ddr_addr;

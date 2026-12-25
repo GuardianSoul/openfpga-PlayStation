@@ -15,6 +15,7 @@ REGION, BIOS_REGION, ISPAL = 0x1100009c, 0x11000020, 0x11000154
 SLOT_TABLE, HOST = 0xf8002000, 0xf8000000
 SIZE_BLOCK, SIZE_MAGIC = 0x2c0001c0, 0x53495a45   # psx_cue_mount RAM 0x21C0
 _built = {}
+_TMP = tempfile.TemporaryDirectory(prefix='bios-check-')   # everything the tests write goes here and is removed at the end
 
 
 def loader(**options):
@@ -22,7 +23,7 @@ def loader(**options):
     key = repr(sorted(options.items()))
     if key not in _built:
         from build_chip32_loader import build
-        out = Path(tempfile.mkdtemp())/'loader.bin'
+        out = Path(tempfile.mkdtemp(dir=_TMP.name))/'loader.bin'
         try:
             build(out, **options)
         except (OSError, subprocess.CalledProcessError, SystemExit) as error:
@@ -33,7 +34,7 @@ def loader(**options):
 
 class BiosCheckTest(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        self.dir = Path(tempfile.mkdtemp(dir=_TMP.name))
 
     def bios(self, version=b'System ROM Version 3.0 11/18/96 A', size=524288, at=0x7ff32, name='scph5501.bin'):
         data = bytearray(size)
@@ -298,7 +299,7 @@ class ApplyTest(unittest.TestCase):
         import json
         import build_chip32_loader
         loader()                                    # skip without bass
-        core = Path(tempfile.mkdtemp())
+        core = Path(tempfile.mkdtemp(dir=_TMP.name))
         slots = [{'name': 'Game', 'id': 0, 'required': True, 'parameters': '0x12', 'extensions': ['json']},
                  {'name': 'Memory Card 1', 'id': 16, 'required': False, 'parameters': '0xA4', 'nonvolatile': True,
                   'extensions': ['sav'], 'size_maximum': '0x20000', 'address': '0x20000000'},

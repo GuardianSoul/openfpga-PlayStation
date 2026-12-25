@@ -40,9 +40,13 @@ text mutation of a copy under build/sim/card-chain/ and must make the bench
 FAIL. --project DIR takes the four chained modules a frozen project compiles:
 DIR/save-exp1-pinned/psx_save_exp1.sv and the slot, psx_vram_x3 and
 psx_vram_psram files DIR/apf_top.qsf names (--slot-rtl etc. name them one by
-one). A slot with the overflow_clear input gets it tied low, as core_top does.
+one; a file named that way wins over the project's). A slot with the park
+hold-off (park_req) runs with its own HOLD_BITS. Ports of a newer slot or save
+device that the bench does not name are tied as SLOT_PORTS / SAVE_PORTS say:
+the values they have on the chip while the save routine runs (2026-12-23).
 
   python3 scripts/run_card_chain.py --project build/ss/ce
+  python3 scripts/run_card_chain.py --project ~/psx-fit/cl-r65/m25t --smoke --work m25t
   python3 scripts/run_card_chain.py --no-faults
   python3 scripts/run_card_chain.py --fault c-park-die0
 """
@@ -67,7 +71,13 @@ MODEL = ROOT / 'sim/pocket/psx_cram_model.sv'   # compiled as a copy that includ
 BENCH = [ROOT / 'sim/pocket/tb_card_chain.sv',
          ROOT / 'sim/reference/mister_memory_models.sv']   # dpram_dif (the staging page)
 
-# name: (module, [(before, after)], what it is)
+# ports the bench does not name itself: name -> what drives it ('' = an output, left open). Only those the module has are connected.
+SLOT_PORTS = dict(chk_req="1'b0", chk_done='', chk_ok='')   # card-unload-guard: no unload question
+SAVE_PORTS = dict(core_reset='core_reset_1x', trap_force='', cpu_trap_ctx="1'b1", cue_busy="1'b0", mdec_tap='', mdec_q="26'd0", trackinfo_write="1'b0",
+                  trackinfo_addr="9'd0", trackinfo_data="20'd0", cfg="8'd0", cfg_set='', cfg_set_tgl='', refuse="1'b0", core_paused="1'b0",
+                  cd_audio="65'd0", overflow='memcard_overflow', overflow_clear='ovf_clear')
+
+# name: (module, [(before, after)] or several such lists, the first that fits the file, what it is)
 FAULTS = {
     'a-slot-window-bit': ('save', [
         ("assign aux_addr = own_req ? {1'b1, page_hi, page_lo, cp_word} : up_addr;",
@@ -86,11 +96,13 @@ FAULTS = {
         ("assign up_done  = up_go && aux_done;", "assign up_done  = aux_done;")],
         'arbiter: every aux_done, also a copy word\'s, answers the card side'),
     # psx_vram_psram before commit 1838edfc: a parked access always goes to card space on die 0
-    'c-park-die0': ('psram', [
+    'c-park-die0': ('psram', ([
         ("p_ce_n <= aux_adr[21] ? 2'b01 : 2'b10; p_adv_n <= 1'b0; p_oe <= 1'b1; p_bm_n <= 4'h0;",
          "p_ce_n <= 2'b10; p_adv_n <= 1'b0; p_oe <= 1'b1; p_bm_n <= 4'h0;"),
         ("p_a <= aux_adr[20:15]; p_dq0 <= {aux_adr[14:0], aux_addr[0]}; p_dq1 <= {aux_adr[14:0], aux_addr[0]};\n            end\n        end\n\n        // slot 0",
          "p_a <= 6'd4; p_dq0 <= {1'b0, aux_addr[14:0]}; p_dq1 <= {1'b0, aux_addr[14:0]};\n            end\n        end\n\n        // slot 0")],
+        # the controller since its aux address has one decode (aux_adr)
+        [("wire [21:0] aux_adr = SAVE_AUX != 0 && aux_addr[20] ?", "wire [21:0] aux_adr = SAVE_AUX != 0 && aux_addr[20] && st != ST_PARKED ?")]),
         'controller as before 1838edfc: parked aux accesses use die 0 card addressing whatever aux_addr[20] says'),
 }
 
@@ -145,8 +157,16 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def ports(text, module, names):
+    """those of NAMES that are ports of MODULE in TEXT, in NAMES' order"""
+    head = re.sub(r'//[^\n]*', '', text[text.index(f'module {module}'):]).split(');', 1)[0]
+    return [n for n in names if re.search(rf'\b(?:input|output)\b[^,;]*\b{n}\b', head)]
+
+
 def mutate(src, edits, name):
     text = src.read_text()
+    if isinstance(edits, tuple):   # several versions of the file: the first list of which every line is there once
+        edits = next((e for e in edits if all(text.count(before) == 1 for before, _ in e)), edits[0])
     for before, after in edits:
         if text.count(before) != 1:
             sys.exit(f'{name}: line to mutate found {text.count(before)} times in {src}')
@@ -162,11 +182,19 @@ def run(name, save, psram, plus, slot=None, x3=None, max_load=28):
     iverilog = find_tool('iverilog')
     vvp = str(Path(iverilog).with_name('vvp'))
     exe = OUT / f'{name}.vvp'
-    cmd = [iverilog, '-g2012', '-DPSX_M10K_WRITE_HALF', '-I', str(ROOT / 'sim/pocket'), '-s', 'tb_card_chain', '-o', str(exe)]
-    if 'disc_set_tgl' in save.read_text():
+    cmd = [iverilog, '-g2012', '-DPSX_M10K_WRITE_HALF', '-I', str(ROOT / 'sim/pocket'), '-I', str(OUT), '-s', 'tb_card_chain', '-o', str(exe)]
+    save_text, slot_text = save.read_text(), slot.read_text()
+    if 'disc_set_tgl' in save_text:
         cmd.append('-DSAVE_DISC_SET')
-    if 'overflow_clear' in slot.read_text():
+    if 'overflow_clear' in slot_text:
         cmd.append('-DSLOT_OVERFLOW_CLEAR')
+    if ports(slot_text, 'psx_memcard_slot', ['park_req']) and 'define SLOT_HOLDOFF' not in slot_text:
+        cmd.append('-DSLOT_HOLDOFF=' + re.search(r'parameter integer HOLD_BITS = (\d+)', slot_text)[1])
+    has = ports(save_text, 'psx_save_exp1', SAVE_PORTS)
+    if 'overflow_clear' in has:
+        cmd.append('-DSAVE_OVERFLOW_CLEAR')
+    (OUT / 'card_chain_save_ports.svh').write_text(''.join(f'        , .{n}({SAVE_PORTS[n]})\n' for n in has))
+    (OUT / 'card_chain_slot_ports.svh').write_text(''.join(f'        .{n}({SLOT_PORTS[n]}),\n' for n in ports(slot_text, 'psx_memcard_slot', SLOT_PORTS)))
     model = OUT / 'psx_cram_model.sv'
     text = MODEL.read_text()
     if text.count('`include "psx_vram_psram_windows.svh"') != 1:
@@ -202,10 +230,11 @@ def run(name, save, psram, plus, slot=None, x3=None, max_load=28):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--project', type=Path, help='prepared project: its save-exp1-pinned/psx_save_exp1.sv is the save device')
-    ap.add_argument('--save-rtl', type=Path, default=SAVE)
-    ap.add_argument('--slot-rtl', type=Path, default=SLOT)
-    ap.add_argument('--x3-rtl', type=Path, default=X3)
-    ap.add_argument('--psram-rtl', type=Path, default=PSRAM)
+    ap.add_argument('--save-rtl', type=Path)
+    ap.add_argument('--slot-rtl', type=Path)
+    ap.add_argument('--x3-rtl', type=Path)
+    ap.add_argument('--psram-rtl', type=Path)
+    ap.add_argument('--work', help='build folder build/sim/card-chain-WORK, for runs side by side')
     ap.add_argument('--max-load', type=float, default=28, help='wait while the 1-minute load is at or above this')
     ap.add_argument('--fault', action='append', choices=sorted(FAULTS), help='run only this planted fault (repeatable)')
     ap.add_argument('--no-faults', action='store_true', help='the good run only')
@@ -219,8 +248,11 @@ def main():
     a = ap.parse_args()
     os.environ['PATH'] = os.pathsep.join([str(ROOT / 'build/tools/iverilog/bin'), str(ROOT / 'build/tools/oss-cad-suite/bin'),
                                           os.environ['PATH']])
+    global OUT
+    if a.work:
+        OUT = ROOT / f'build/sim/card-chain-{a.work}'
     OUT.mkdir(parents=True, exist_ok=True)
-    save_src, slot_src, x3_src, psram_src = a.save_rtl, a.slot_rtl, a.x3_rtl, a.psram_rtl
+    save_src, slot_src, x3_src, psram_src = SAVE, SLOT, X3, PSRAM
     if a.project:
         # the files the frozen project compiles (apf_top.qsf); the save device is its pinned copy
         save_src = a.project / 'save-exp1-pinned/psx_save_exp1.sv'
@@ -232,6 +264,7 @@ def main():
                 sys.exit(f'{name}: {len(m)} entries in {a.project}/apf_top.qsf')
             found[name] = Path(m[0])
         slot_src, x3_src, psram_src = found['psx_memcard_slot.sv'], found['psx_vram_x3.sv'], found['psx_vram_psram.sv']
+    save_src, slot_src, x3_src, psram_src = a.save_rtl or save_src, a.slot_rtl or slot_src, a.x3_rtl or x3_src, a.psram_rtl or psram_src
     save = OUT / 'psx_save_exp1.sv'
     save.write_text(save_src.read_text())   # every run compiles a copy under build/
     slot, x3, psram = OUT / 'psx_memcard_slot.sv', OUT / 'psx_vram_x3.sv', OUT / 'psx_vram_psram.sv'
@@ -240,7 +273,7 @@ def main():
     plus = dict(SEED=a.seed, PHASE74=a.phase74, N3=a.copies, N4=a.readout)
     if a.smoke:
         plus.update(CARD_N=2048, SAVE_N=1024, N3=8, N4=1024, UP_N=256, RB_N=256)
-        a.name = 'smoke'
+        a.name = 'smoke' if a.name == 'report' else a.name
     report = dict(bench='sim/pocket/tb_card_chain.sv', smoke=a.smoke, plusargs=plus, seed=a.seed, phase74_ps=a.phase74, page_copies_case3=a.copies,
                   save_words_read_case4=a.readout,
                   sources={str(p): sha(p) for p in (slot_src, x3_src, psram_src, save_src)},

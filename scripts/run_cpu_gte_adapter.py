@@ -41,6 +41,24 @@ def cpu_verilog(directory, ghdl):
     return {'sources':sources,'verilog':verilog,'normalization':normalization,'original':original,'package':package,'log':log}
 
 
+def bench_top(cpu_verilog_path, directory):
+    """sim/reference/cpu_gte_adapter_top.sv, with gte_last wired CPU <- GTE adapter when the CPU has the port (the project's
+    cpu.vhd since gte_last_cycle_go; the pinned MiSTer CPU has none): left open, the port's default '0' switched the late
+    path off in every CPU + GTE bench (logic-bugs L13, scripts/check_bench_port_defaults.py)."""
+    from pathlib import Path
+    import re
+    top = ROOT / 'sim/reference/cpu_gte_adapter_top.sv'
+    if not re.search(r'\bgte_last\b', Path(cpu_verilog_path).read_text()): return top
+    t = top.read_text()
+    for old, new in (('output wire gte_busy, output wire gte_command_enable,', 'output wire gte_busy, output wire gte_command_enable, output wire gte_last,'),
+                     ('.gte_busy(gte_busy), .gte_readEna(read_enable),', '.gte_busy(gte_busy), .gte_last(gte_last), .gte_readEna(read_enable),'),
+                     ('.gte_busy(gte_busy), .gte_readAddr(read_addr),', '.gte_busy(gte_busy), .gte_last(gte_last), .gte_readAddr(read_addr),')):
+        if t.count(old) != 1: raise ValueError(f'cpu_gte_adapter_top.sv changed: {old}')
+        t = t.replace(old, new)
+    out = Path(directory) / 'cpu_gte_adapter_top_wired.sv'; out.parent.mkdir(parents=True, exist_ok=True); out.write_text(t)
+    return out
+
+
 def main(name='cpu-gte-adapter', transform=None):
     ghdl,verilator=tools()
     directory=ROOT/'build/sim'/name

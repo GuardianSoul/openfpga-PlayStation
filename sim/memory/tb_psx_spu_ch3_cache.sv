@@ -26,7 +26,16 @@ module tb_psx_spu_ch3_cache #(parameter integer CACHE = 1, parameter integer TIC
                            parameter integer POST_WRITE = 0,   // the slim cache's POST_WRITE (with VOICE_SETS=2)
                            parameter integer DIRECTED = 0,     // 1: the directed next-request cases below instead of the ticks
                            parameter integer GAPS = 40,        // DIRECTED: the next request comes 0..GAPS clk1x after the earliest clock
-                           parameter integer OPEN_ROW = 0);    // psx_sdram_ctrl's OPEN_ROW (the release instance has 1)
+                           parameter integer OPEN_ROW = 0,     // psx_sdram_ctrl's OPEN_ROW (the release instance has 1)
+                           parameter integer SPUSEQ = 0,       // 1: spu.vhd's read order (2026-12-23, spu-cache-parity): the header every
+                                                               // tick, then the data halfword at decode pointer / 4 + 1, which is the NEXT
+                                                               // block's word 0 from the last group's decode until the crossing; plus a
+                                                               // block rewrite and key-on every 16 ticks (new data at the same address)
+                           parameter integer LOOP = 0,         // SPUSEQ: 0 no loop (blocks in order), n: an n-block loop (END + repeat)
+                           parameter integer KEYON = 1,        // SPUSEQ: 0 leaves out the rewrite + key-on (CPU and memory's A2 loop has no writes)
+                           parameter integer MIDWRITE = 0);    // SPUSEQ: 1 after voice 11 each tick (spu-lastword): voice 11 reads a word no
+                                                               // voice plays, it is written, voice 12 reads it; then voice 11 reads another
+                                                               // fresh word and voice 12 the next word of its line
     reg clk3 = 0, clk1 = 0;
     always #4.921 clk3 = ~clk3;
     always #14.763 clk1 = ~clk1;
@@ -58,7 +67,11 @@ module tb_psx_spu_ch3_cache #(parameter integer CACHE = 1, parameter integer TIC
         .ch2_addr(27'd0), .ch2_dout(), .ch2_din(32'd0), .ch2_req(1'b0), .ch2_rnw(1'b0), .ch2_be(4'd0), .ch2_ready(ch2_ready),
         .ch3_addr(ch3_addr), .ch3_dout(ch3_dout_sdram), .ch3_din(ch3_din), .ch3_req(ch3_req), .ch3_rnw(ch3_rnw),
         .ch3_be(ch3_be), .ch3_ready(ch3_ready),
-        .dmafifo_adr(27'd0), .dmafifo_data(32'd0), .dmafifo_empty(1'b1), .dmafifo_read());
+        .dmafifo_adr(27'd0), .dmafifo_data(32'd0), .dmafifo_empty(1'b1), .dmafifo_read()
+`ifdef CTRL_ROWSEL   // adr-rowsel / hint-rowsel controllers (m27e on): select 0 = ch1_addr itself, no read hint
+        , .ch1_adr_x({26'd0, ch1_addr[24:0]}), .ch2_adr_x(51'd0), .ch1_hint_req(1'b0), .ch1_hint_addr(27'd0), .ch1_hint_x(77'd0)
+`endif
+        );
     wire chip_clk_d; assign #(2.0) chip_clk_d = chip_clk;
     sdram_chip_model #(.STRICT_RFC(1), .NAME("spucache"), .CAS(3), .T_AC(6.0), .T_OH(2.5), .T_RET(2.0)) chip (
         .clk(chip_clk_d), .cke(cke), .ncs(1'b0), .nras(nras), .ncas(ncas), .nwe(nwe),
@@ -258,6 +271,8 @@ module tb_psx_spu_ch3_cache #(parameter integer CACHE = 1, parameter integer TIC
 
     reg [18:0] xadr = 19'h0D000, xlast = 19'h0D000;
     reg [18:0] blk [0:23]; integer smp [0:23];
+    reg [18:0] lbase [0:23]; integer dptr [0:23], lidx [0:23], ch3_reads = 0, kv, kh;
+    always @(posedge clk1) if (ch3_req && ch3_rnw) ch3_reads <= ch3_reads + 1;
     initial begin
         for (v = 0; v < 24; v = v + 1) begin blk[v] = 19'h1000 + v * 19'h800; smp[v] = v; end   // separate voice streams (the chip model keeps 64 KiB per bank)
         // LAYOUT 1: odd voices on a block whose hashed set equals the even
@@ -266,6 +281,8 @@ module tb_psx_spu_ch3_cache #(parameter integer CACHE = 1, parameter integer TIC
         if (LAYOUT == 1) for (v = 1; v < 24; v = v + 2) blk[v] = v == 1 ? blk[0] : blk[v-1] ^ 19'h04200;
         if (LAYOUT == 2) for (v = 0; v < 24; v = v + 1) blk[v] = 19'h1000 + v * 19'h40;
         if (XMODE == 1) blk[23] = 19'h0D800;
+        if (LAYOUT == 3) for (v = 0; v < 24; v = v + 1) blk[v] = 19'h02170;   // CPU and memory's A2 bench: every voice on one block, in step
+        for (v = 0; v < 24; v = v + 1) begin lbase[v] = blk[v]; lidx[v] = 0; dptr[v] = 0; if (SPUSEQ) smp[v] = LAYOUT == 3 ? 0 : v; end
         repeat (20) @(posedge clk1); init = 0;
         repeat (30000) @(posedge clk1);
         if (DIRECTED != 0) begin directed; $finish; end
@@ -277,10 +294,29 @@ module tb_psx_spu_ch3_cache #(parameter integer CACHE = 1, parameter integer TIC
                 // header and current data halfword every tick; 28 samples
                 // per 16-byte block, 4 per halfword.
                 spu_voice_access(1, blk[v], 0, 1, v[4:0]);
+                if (SPUSEQ) begin
+                    // spu.vhd: data halfword dptr/4 + 1 (halfword 8 = the next block's word 0), decoded when dptr <= the sample
+                    spu_voice_access(1, blk[v] + {dptr[v][5:2] + 4'd1, 1'b0}, 0, 1, v[4:0]);
+                    if (dptr[v] <= smp[v]) dptr[v] = dptr[v] + 4;
+                    smp[v] = smp[v] + PITCH;
+                    if (smp[v] >= 28) begin
+                        smp[v] = smp[v] - 28; dptr[v] = 0;
+                        if (LOOP == 0) blk[v] = blk[v] + 19'd16;
+                        else begin lidx[v] = (lidx[v] + 1) % LOOP; blk[v] = lbase[v] + 19'd16 * lidx[v]; end
+                    end
+                end else begin
                 spu_voice_access(1, blk[v] + 19'd2 + {smp[v][4:2], 1'b0}, 0, 1, v[4:0]);
                 smp[v] = smp[v] + PITCH;
                 if (smp[v] >= 28) begin smp[v] = smp[v] - 28; blk[v] = blk[v] + 19'd16; end
+                end
                 if (XMODE == 1 && v == 23 && blk[v] >= 19'h0E000) blk[v] = 19'h0D000;
+                if (MIDWRITE && v == 11) begin
+                    spu_voice_access(1, 19'h0E000 + {t[7:0], 4'h0}, 0, 1, 5'd11);
+                    spu_access(0, 19'h0E000 + {t[7:0], 4'h0}, $random(s2));
+                    spu_voice_access(1, 19'h0E000 + {t[7:0], 4'h0}, 0, 1, 5'd12);
+                    spu_voice_access(1, 19'h0F000 + {t[7:0], 4'h0}, 0, 1, 5'd11);
+                    spu_voice_access(1, 19'h0F004 + {t[7:0], 4'h0}, 0, 1, 5'd12);
+                end
                 // SLOT>0: spu.vhd with useSDRAM='1' (no --spu-free-slot) holds
                 // each voice until about SLOT clk1x after its start (RAM_WAIT).
                 while (SLOT > 0 && cyc1 - vstart < SLOT) @(posedge clk1);
@@ -306,6 +342,12 @@ module tb_psx_spu_ch3_cache #(parameter integer CACHE = 1, parameter integer TIC
             spu_access(0, blk[v] + 19'd2 + {smp[v][4:2], 1'b0}, $random(s2));
             spu_voice_access(1, blk[v] + 19'd2 + {smp[v][4:2], 1'b0}, 0, 1, v[4:0]);
             end
+            // SPUSEQ: a game uploads new data over a playing voice's loop start and keys it on again
+            if (SPUSEQ && KEYON && t % 16 == 5) begin
+                kv = (t / 16) % 24;
+                for (kh = 0; kh < 8; kh = kh + 1) spu_access(0, lbase[kv] + {kh[2:0], 1'b0}, $random(s2) & 16'hFCFF);   // no END / repeat flags
+                blk[kv] = lbase[kv]; lidx[kv] = 0; smp[kv] = 0; dptr[kv] = 0;
+            end
             // the shared block: written, then read by both its voices
             if (LAYOUT == 1 && t % 8 == 3) begin
                 spu_access(0, blk[0], $random(s2));
@@ -315,6 +357,7 @@ module tb_psx_spu_ch3_cache #(parameter integer CACHE = 1, parameter integer TIC
             if (used > 768) late = late + 1;
             while (cyc1 - start < 768) @(posedge clk1);
         end
+        $display("SPUSEQ ch3_reads %0d", ch3_reads);
         $display("RESULT slot %0d cache %0d load %0d pitch %0d errors %0d late_ticks %0d mean %0d max %0d reads %0d hits %0d", SLOT, CACHE, LOAD, PITCH, errors, late, total / TICKS, maxused, reads, hits);
         $finish;
     end

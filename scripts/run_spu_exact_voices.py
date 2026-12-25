@@ -85,6 +85,9 @@ FAULTS = {
     'cd-next-not-restored': dict(FAULT=2),
     'voice-record-shifted': dict(FAULT=3),
     'ring-wrap-mutation':   dict(variant='ringwrap'),
+    # B never starts a DMA4 read prefetch (the dma_transfer_active gate always false); needs DMA reads with
+    # dma_transfer_active driven, so it runs in the transfer case and is invisible with --dma-act 0
+    'dma-act-prefetch-off': dict(variant='noprefetch', case='transfer'),
 }
 # spu_ram.vhd evaluates the 24-voice hit compare of its DDR3 line cache on every clock.
 # The result is only read in the useSDRAM = '0' state machine (CHECK_CACHE, and
@@ -110,6 +113,8 @@ CACHE_NEW = '''         cache_voice_hit <= (others => '0');
 MUTATIONS = {
     'ringwrap': ('if global_scan_index = 7 then global_scan_index <= 0;',
                  'if global_scan_index = 6 then global_scan_index <= 0;'),
+    'noprefetch': ("dma_transfer_active = '1' and sampleticks < 704",
+                   "dma_transfer_active = '1' and false and sampleticks < 704"),
 }
 
 
@@ -144,22 +149,90 @@ def siblings(spu):
         manifest = parent / 'fit-inputs.json'
         if manifest.is_file():
             rows = json.loads(manifest.read_text())['quartus_sources']
-            for name, path in files.items():
+            own = []
+            for name, path in list(files.items()):
                 hits = [r for r in rows if Path(r['path']).name == name]
-                if len(hits) != 1 or hits[0]['sha256'] != sha(path):
-                    raise ValueError(f'{name} of {manifest} is not the upstream file')
+                if len(hits) != 1:
+                    raise ValueError(f'{name}: {len(hits)} entries in {manifest}')
+                if hits[0]['sha256'] != sha(path):   # the project's own copy (e.g. p43's spu-reverb-planes spu_ram)
+                    mine_path = Path(hits[0]['path'])
+                    if not mine_path.is_file() or sha(mine_path) != hits[0]['sha256']:
+                        raise ValueError(f'{name} of {manifest} differs from upstream and its own copy is missing')
+                    files[name] = mine_path; own.append(name)
+            # entities spu.vhd instantiates that are neither upstream siblings nor models (p43: spu_gauss_r, spu-bank)
+            for ent in sorted(set(re.findall(r'entity\s+work\.(\w+)', spu.read_text())) - {'spu_ram', 'spu_gauss', 'gaussian_model'}):
+                hits = [r for r in rows if Path(r['path']).name == f'{ent}.vhd']
+                if len(hits) != 1 or sha(Path(hits[0]['path'])) != hits[0]['sha256']:
+                    raise ValueError(f'{ent}.vhd: not found once (unchanged) in {manifest}')
+                files[f'{ent}.vhd'] = Path(hits[0]['path']); own.append(f'{ent}.vhd')
             mine = [r for r in rows if Path(r['path']).name == 'spu.vhd']
             if len(mine) != 1 or mine[0]['sha256'] != sha(spu):
                 raise ValueError(f'{spu} is not the spu.vhd selected by {manifest}')
-            note = f'upstream files, equal to the sources selected by {manifest}'
+            note = f'the sources selected by {manifest}' + (f' (own copies: {", ".join(own)})' if own else ' (all upstream)')
             break
     return files, note
+
+
+def bench_for(spu_text):
+    """The bench with its external names fitted to this SPU text: the dry-mix widths (21 bits on p43, 24 before),
+    and, when the SPU keeps the reverb filter history in RAM (spu-rvlp-ram: no reverbL_d1), its register probes
+    replaced by one probe of rvWork 16-31 (rvHistProbe, added by sim_rvwork_zero). The reverb case needs that
+    history to differ at release, so its decay check is not vacuous."""
+    tb = BENCH.read_text()
+    for sig in ('soundleft', 'soundright', 'reverbsumleft', 'reverbsumright'):
+        m = re.search(rf'(?im)^\s*signal\s+{sig}\s*:\s*signed\((\d+) downto 0\)', spu_text)
+        if not m:
+            raise ValueError(f'SPU has no signal {sig}')
+        tb, n = re.subn(rf'(\.u[ab]\.{sig} : signed\()\d+( downto 0\))', rf'\g<1>{m[1]}\2', tb)
+        if n != 2:
+            raise ValueError(f'bench probes of {sig}: {n}')
+    if not re.search(r'(?im)^\s*signal\s+reverbL_d1\s*:', spu_text):
+        # history in rvWork 16-31: compare the sim probe rvHistProbe (sim_rvwork) slot by slot instead
+        first = [True, True]
+        def alias_sub(m, k=0):
+            if not first[k]:
+                return ''
+            first[k] = False
+            return ('        alias a_rvh    is << signal .tb_spu_exact_voices.ua.rvHistProbe : std_logic_vector(255 downto 0) >>;\n'
+                    '        alias b_rvh    is << signal .tb_spu_exact_voices.ub.rvHistProbe : std_logic_vector(255 downto 0) >>;\n')
+        def cmp_sub(m):
+            if not first[1]:
+                return ''
+            first[1] = False
+            return ('        for k in 0 to 15 loop   -- rvWork 16-31 (spu-rvlp-ram low-pass history)\n'
+                    '            if a_rvh(16*k+15 downto 16*k) /= b_rvh(16*k+15 downto 16*k) then history_differ := history_differ + 1; end if;\n'
+                    '        end loop;\n')
+        tb, n1 = re.subn(r'(?m)^\s*alias [ab]_(?:d[1-4]|e[1-4]|dn[lr]) +is <<.*\n', alias_sub, tb)
+        tb, n2 = re.subn(r'(?m)^\s*if a_(?:d[1-4]|e[1-4]|dn[lr]) /= b_\w+ then history_differ := history_differ \+ 1; end if;\n', cmp_sub, tb)
+        if (n1, n2) != (20, 10):
+            raise ValueError(f'bench reverb history probes changed: {n1} aliases, {n2} compares')
+    return tb
+
+
+def sim_rvwork_zero(text):
+    """spu-rvlp-ram keeps the reverb low-pass history in rvWork (an M10K without an initial value). Before five
+    history samples are written, an unwritten slot is multiplied by 0 (rvh_seq > rvh_cnt): 0 on hardware, but
+    X * 0 = X in simulation, and that X then feeds back through the reverb RAM. Give the simulation copy (A and B)
+    zeros; no hardware difference, because the products of unwritten slots are 0 either way. Also add rvHistProbe
+    (rvWork 16-31, drives nothing) so the bench can check that the history really differs at release."""
+    old = 'signal rvWork         : trvWork;'
+    if old not in text:
+        return text
+    if text.count(old) != 1:
+        raise ValueError('rvWork declaration anchor changed')
+    text = text.replace(old, "signal rvWork         : trvWork := (others => (others => '0'));   -- run_spu_exact_voices: sim init\n"
+                             "   signal rvHistProbe    : std_logic_vector(255 downto 0);   -- run_spu_exact_voices: history probe")
+    anchor = '   rv_work_raddr <= rv_work_engine_raddr;\n'
+    if text.count(anchor) != 1:
+        raise ValueError('rvWork probe anchor changed')
+    probe = ' & '.join(f'rvWork({i})' for i in range(31, 15, -1))
+    return text.replace(anchor, anchor + f'   rvHistProbe <= {probe};   -- run_spu_exact_voices: sim-only probe\n')
 
 
 def build(ghdl, out, spu_text, files, variant, unmodified_ram):
     w = out / f'build-{variant}'
     w.mkdir(parents=True)
-    text = without_debug_writer(spu_text)
+    text = sim_rvwork_zero(without_debug_writer(spu_text))
     (w / 'spu.vhd').write_text(text)
     # B: the same text as entity spu_b; a mutation is planted in B only, so the
     # unmutated A is the reference.
@@ -170,21 +243,25 @@ def build(ghdl, out, spu_text, files, variant, unmodified_ram):
         text = text.replace(old, new)
     (w / 'spu_b.vhd').write_text(re.sub(r'\bspu\b', 'spu_b', text))
     ram = files['spu_ram.vhd'].read_text()
-    ram, n = re.subn(r'(?im)^\s*library\s+altera_mf;\s*\n\s*use\s+altera_mf\.altera_mf_components\.all;\s*\n', '', ram)
-    if n != 1:
-        raise ValueError('SPU RAM vendor-context anchor changed')
+    vendor = 'altsyncram' in ram   # a project spu_ram with its own altsyncram (p43 spu-reverb-planes): keep the
+    if not vendor:                 # context, compile sim/reference/altera_mf_altsyncram_model.vhd as library altera_mf
+        ram, n = re.subn(r'(?im)^\s*library\s+altera_mf;\s*\n\s*use\s+altera_mf\.altera_mf_components\.all;\s*\n', '', ram)
+        if n != 1:
+            raise ValueError('SPU RAM vendor-context anchor changed')
     if not unmodified_ram:
         if ram.count(CACHE_OLD) != 1:
             raise ValueError('SPU RAM cache-hit anchor changed')
         ram = ram.replace(CACHE_OLD, CACHE_NEW)
     (w / 'spu_ram.vhd').write_text(ram)
     (w / 'gaussian_model.vhd').write_text(GAUSSIAN_MODEL)
-    shutil.copyfile(BENCH, w / BENCH.name)
+    (w / BENCH.name).write_text(bench_for(spu_text))
     (w / 'mem').mkdir()
     opts = ['--std=08', '-frelaxed']
     steps = [
+        *([[ghdl, '-a', *opts, '--work=altera_mf', '--workdir=mem', str(ROOT / 'sim/reference/altera_mf_altsyncram_model.vhd')]] if vendor else []),
         [ghdl, '-a', *opts, '--work=mem', '--workdir=mem', str(files['SyncFifoFallThrough.vhd']), str(MODELS)],
-        [ghdl, '-a', *opts, '-Pmem', str(MODELS), str(files['spu_gauss.vhd']), 'spu_ram.vhd', 'gaussian_model.vhd',
+        [ghdl, '-a', *opts, '-Pmem', str(MODELS), str(files['spu_gauss.vhd']),
+         *[str(v) for k, v in files.items() if k not in ('spu_ram.vhd', 'spu_gauss.vhd', 'SyncFifoFallThrough.vhd')], 'spu_ram.vhd', 'gaussian_model.vhd',
          'spu.vhd', 'spu_b.vhd', BENCH.name],
         [ghdl, '-e', *opts, '-Pmem', TOP],
     ]
@@ -331,6 +408,9 @@ def main():
     ap.add_argument('--timeout', type=int, default=1500, help='seconds per simulation')
     ap.add_argument('--unmodified-ram', action='store_true', help='keep the dead DDR3 cache compare of spu_ram.vhd (about 2x slower)')
     ap.add_argument('--ghdl', default=None)
+    ap.add_argument('--dma-act', type=int, choices=(0, 1), default=1,
+                    help='DMA_ACT generic: 1 drives dma_transfer_active during each DMA transfer as the release '
+                         '(dma.vhd DMA4 channelOn); 0 leaves it at its default 0 (the bench before 2026-12-22)')
     args = ap.parse_args()
     ghdl = str(Path(args.ghdl).resolve()) if args.ghdl else find_tool('ghdl')
     if not ghdl:
@@ -366,7 +446,7 @@ def main():
             continue
         for seed in (args.seeds[:1] if name == 'abort' else args.seeds):
             samples = args.decay_samples if config['PRESET'] == 1 else args.samples
-            generics = dict(SEED=seed, OPERATIONS=args.operations, SAMPLES=samples, **config)
+            generics = dict(SEED=seed, OPERATIONS=args.operations, SAMPLES=samples, **config, DMA_ACT=args.dma_act)
             log = out / f'{name}-seed{seed}.log'
             cmd, rc, seconds = simulate(ghdl, workdir('base'), log, generics, args.timeout)
             values, windows, mismatches, notes = parse(log)
@@ -394,8 +474,8 @@ def main():
         picks = args.fault_picks if fault.get('FAULT') == 1 else [0]
         row = None
         for pick in picks:
-            generics = dict(SEED=seed, OPERATIONS=args.operations, SAMPLES=args.samples, **CASES['off'],
-                            FAULT=fault.get('FAULT', 0), FAULT_PICK=pick)
+            generics = dict(SEED=seed, OPERATIONS=args.operations, SAMPLES=args.samples, **CASES[fault.get('case', 'off')],
+                            FAULT=fault.get('FAULT', 0), FAULT_PICK=pick, DMA_ACT=args.dma_act)
             log = out / f'fault-{name}-pick{pick}.log'
             cmd, rc, seconds = simulate(ghdl, workdir(fault.get('variant', 'base')), log, generics, args.timeout)
             values, windows, mismatches, notes = parse(log)

@@ -101,7 +101,10 @@ def compile_and_run(work, name, params, rtl=RTL, x3_rtl=X3_RTL):
     exe = work / f'{name}.vvp'
     args = ['iverilog', '-g2012', '-DPSX_M10K_WRITE_HALF', '-I', str(SIM), '-s', 'tb_psx_vram_psram', '-o', str(exe)]
     args += [f'-Ptb_psx_vram_psram.{k}={v}' for k, v in params.items()]
-    build = subprocess.run(args + [str(rtl), str(x3_rtl), *map(str, BENCH)], capture_output=True, text=True)
+    sources = [str(rtl), str(x3_rtl), *map(str, BENCH)]
+    build = subprocess.run(args + sources, capture_output=True, text=True)
+    if build.returncode and 'declaration after use' in build.stdout + build.stderr:   # a composed controller may use a wire above its declaration; newer versions refuse unless told not to
+        build = subprocess.run([args[0], '-gno-strict-declaration', *args[1:]] + sources, capture_output=True, text=True)
     if build.returncode:
         raise SystemExit(f'{name}: compile failed\n{build.stdout}{build.stderr}')
     run = subprocess.run(['vvp', '-n', str(exe)], capture_output=True, text=True, timeout=3600)

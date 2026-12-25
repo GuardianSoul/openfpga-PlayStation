@@ -21,6 +21,22 @@
 //      screen: "Missing BIOS scph5501.bin", or "Bad BIOS <name>" for the
 //      first file in slot order that is not 512 KB or has no version line;
 //   6. loads the memory card if its file exists, and starts the core.
+// With a settings slot (settings_slot: the shared Analogizer file
+// /Assets/analogizer/common/analogizer.bin, platform index 1) the table pass
+// also reads that file while it is open, and the loader writes two
+// Analogizer registers (video 0x50000078, controllers 0x5000007C) after the
+// table, before the BIOS. The file is one little-endian word (RndMnkIII's
+// Analogizer Toolbox, Pupdate): bits 4:0 SNAC type, 5 enable, 9:6 SNAC
+// assignment, 13:10 video. Video 0-4 (RGBS, RGsB, YPbPr, Y/C NTSC, Y/C PAL)
+// are the core's 1-5, 5-9 (scandoubler, any scanlines) its 6 (RGBHV 31 kHz);
+// SNAC 0x11 / 0x13 (PlayStation digital / analog pad) with assignment 0, 1
+// or 2 are the core's controllers Port 1, Port 2, All Ports. Anything else
+// in a field, enable 0, no file, or a file that is not 4 bytes is Off. The
+// memory card setting is not in the file: the loader does not write it,
+// except in a build with extras (lines between //@extras and //@end, which
+// scripts/build_chip32_loader.py leaves out otherwise): two more bits, whose
+// places it gives, are the memory card over SNAC (only with a PlayStation SNAC
+// type) and YPbPr 480p, written to 0x5000008C as bits 0 and 1.
 // Step 2 is part of writing the core's slot ID/size table (bridge
 // 0xF8002000), which the firmware leaves empty under Chip32; opening a slot
 // only works before the BIOS is loaded and faults for a slot with no file.
@@ -34,6 +50,10 @@
 // sizes of the launch, cue, .sbi, disc, track table and cheat slots, which
 // its firmware would otherwise measure with dozens of APF reads.
 // A later run (a slot reload) exits at once: r13 survives between runs.
+// It first writes the CD region and isPal again from r13 (bits 2:1, bit 3
+// set once the first run wrote them) and, with a settings slot, the two
+// Analogizer registers (bits 15:8 video, 23:16 controllers), in case the Pocket reruns the loader after the core was reloaded
+// (wake from Sleep: the bitstream reloads and the registers start at 0).
 //
 // scripts/build_chip32_loader.py appends the constants memcard_slot
 // (0xffff: none), disc_slot (the disc image, 0xffff: none), cue_slot (a game file's cue, 0xffff: none) and send_complete (1: also raise the core's "all slots
@@ -53,6 +73,7 @@ constant region_reg = 0x1100009c    // core_top region: 0 USA, 1 Japan, 2 Europe
 constant biosregion_reg = 0x11000020
 constant ispal_reg = 0x11000154    // core_top isPal: MiSTer's GPU PAL video mode at reset
 constant flag_started = 1
+constant region_kept = 8           // r13 bit 3: bits 2:1 hold the CD region
 constant slot_table = 0xf8002000
 constant bridge_host = 0xf8000000
 constant cmd_allcomplete = 0x434d0082
@@ -72,6 +93,14 @@ constant size_slot100 = 0x2c0001cc
 constant size_slot101 = 0x2c0001d0
 constant size_slot102 = 0x2c0001d4
 constant size_slot98 = 0x2c0001d8
+constant az_video_reg = 0x50000078  // Analogizer registers (core_top; any byte lane, low bits)
+constant az_snac_reg = 0x5000007c
+constant set_video = 0x1e34         // their values from analogizer.bin, one byte each
+constant set_snac = 0x1e35
+//@extras
+constant az_extras_reg = 0x5000008c // Analogizer Extras: bit 0 memory card, bit 1 YPbPr 480p
+constant set_extras = 0x1e36
+//@end
 
 // check codes (r5); a usable file's region is in r6
 constant ok = 0
@@ -86,9 +115,43 @@ constant not_bios = 3
 start:
                 bit r13,#flag_started
                 jp z,first_run
+                ld r6,r13                   // the region and isPal again (bits 2:1, kept
+                and r6,#region_kept         // once the first run set them)
+                cmp r6,#0
+                jp z,later_settings
+                ld r6,r13
+                lsr r6,#1
+                and r6,#3
+                call region_write
+later_settings:
+                ld r1,#settings_slot
+                cmp r1,#0xffff
+                jp z,later_exit
+                ld r1,#az_video_reg
+                ld r2,r13
+                lsr r2,#8
+                and r2,#0xff
+                call lanes
+                pmpw r1,r2
+                ld r1,#az_snac_reg
+                ld r2,r13
+                lsr r2,#16
+                and r2,#0xff
+                call lanes
+                pmpw r1,r2
+//@extras
+                ld r1,#az_extras_reg
+                ld r2,r13
+                lsr r2,#16                  // a shift goes to 16 at most
+                lsr r2,#8
+                call lanes
+                pmpw r1,r2
+//@end
+later_exit:
                 exit 0
 
 first_run:
+                ld r13,#0                   // the settings bits of an unfinished run
                 ld r0,#core_id
                 core r0
                 ld r11,#0
@@ -101,6 +164,11 @@ clear_next:
                 add r3,#1
                 cmp r3,#card_size
                 jp nz,clear_next
+                ld.b (set_video),r4         // Analogizer settings: Off until the file says otherwise
+                ld.b (set_snac),r4
+//@extras
+                ld.b (set_extras),r4
+//@end
                 ld r4,#0xffffffff
                 ld.l (card_size),r4
                 ld r7,#no_region
@@ -137,8 +205,12 @@ table_open:
                 jp nz,table_empty
                 ld r11,#0
                 cmp r1,#disc_slot
-                jp nz,table_close
+                jp nz,table_settings
                 call licence
+table_settings:
+                cmp r1,#settings_slot
+                jp nz,table_close
+                call bin_read
 table_close:
                 close
                 jp table_size
@@ -158,6 +230,37 @@ table_done:
                 ld r1,#size_block
                 ld r2,#size_magic
                 pmpw r1,r2
+
+                // The Analogizer settings, in every byte lane (pmpw arrives
+                // byte-swapped); none without a settings slot.
+                ld r1,#settings_slot
+                cmp r1,#0xffff
+                jp z,settings_done
+                ld r1,#az_video_reg
+                ld.b r2,(set_video)
+                call lanes
+                pmpw r1,r2
+                ld r1,#az_snac_reg
+                ld.b r2,(set_snac)
+                call lanes
+                pmpw r1,r2
+                ld.b r2,(set_video)         // kept in r13 for later runs
+                asl r2,#8
+                or r13,r2
+                ld.b r2,(set_snac)
+                asl r2,#16
+                or r13,r2
+//@extras
+                ld r1,#az_extras_reg
+                ld.b r2,(set_extras)
+                call lanes
+                pmpw r1,r2
+                ld.b r2,(set_extras)        // r13 bits 31:24 (a shift goes to 16 at most)
+                asl r2,#16
+                asl r2,#8
+                or r13,r2
+//@end
+settings_done:
 
                 // No licence text read (a game file's disc is its cue, whose
                 // track files only the core opens): take the region from the
@@ -281,31 +384,11 @@ any_usable:
 load_bios:
                 loadf r1
                 jp nz,load_error
-                // pmpw reaches the core byte-swapped (hardware readback
-                // 2026-10-18: Europe arrived as 0), so the region goes in both
-                // the low and the high byte; either order gives bits 1:0.
-                ld r1,#region_reg
-                ld r2,r6
-                asl r2,#16
-                asl r2,#8
-                or r2,r6
-                pmpw r1,r2
-                // The GPU's PAL video mode at reset comes from this pin
-                // (references/PSX_MiSTer/rtl/gpu.vhd: GPUSTAT_PalVideoMode <=
-                // isPal), so a PAL BIOS left with isPal 0 gets NTSC timing:
-                // vtotal 262 instead of 312/313 and vDisplayMax 240 instead of
-                // 288, cutting the bottom of its own screens (0.5.5 hardware:
-                // the SCPH-5502 Sony Computer Entertainment screen and the
-                // PlayStation logo after it). Only Europe drives a 50 Hz
-                // screen; games set the bit themselves with GP1(08). The core
-                // takes bit 0, so the 1 goes in both byte lanes like the region.
-                ld r1,#ispal_reg
-                ld r2,#0                    // USA and Japan: NTSC
-                cmp r6,#2
-                jp nz,ispal_done
-                ld r2,#0x01000001           // Europe: PAL
-ispal_done:
-                pmpw r1,r2
+                call region_write
+                ld r2,r6                    // kept in r13 for later runs: bits 2:1 region,
+                asl r2,#1                   // bit 3 set
+                or r2,#region_kept
+                or r13,r2
                 ld r1,#biosregion_reg       // the BIOS writer always fills bank 0
                 ld r6,#0
                 pmpw r1,r6
@@ -377,6 +460,110 @@ fw_size:
 fw_put:
                 pmpw r3,r2
 fw_none:
+                ret
+
+// lanes: r2 (a byte) into all four byte lanes (r3)
+// region_write: the CD region r6 (0 USA, 1 Japan, 2 Europe) and isPal from
+// it (r1, r2).
+region_write:
+                // pmpw reaches the core byte-swapped (hardware readback
+                // 2026-10-18: Europe arrived as 0), so the region goes in both
+                // the low and the high byte; either order gives bits 1:0.
+                ld r1,#region_reg
+                ld r2,r6
+                asl r2,#16
+                asl r2,#8
+                or r2,r6
+                pmpw r1,r2
+                // The GPU's PAL video mode at reset comes from this pin
+                // (references/PSX_MiSTer/rtl/gpu.vhd: GPUSTAT_PalVideoMode <=
+                // isPal), so a PAL BIOS left with isPal 0 gets NTSC timing:
+                // vtotal 262 instead of 312/313 and vDisplayMax 240 instead of
+                // 288, cutting the bottom of its own screens (0.5.5 hardware:
+                // the SCPH-5502 Sony Computer Entertainment screen and the
+                // PlayStation logo after it). Only Europe drives a 50 Hz
+                // screen; games set the bit themselves with GP1(08). The core
+                // takes bit 0, so the 1 goes in both byte lanes like the region.
+                ld r1,#ispal_reg
+                ld r2,#0                    // USA and Japan: NTSC
+                cmp r6,#2
+                jp nz,ispal_done
+                ld r2,#0x01000001           // Europe: PAL
+ispal_done:
+                pmpw r1,r2
+                ret
+
+lanes:
+                ld r3,r2
+                asl r3,#8
+                or r2,r3
+                asl r3,#8
+                or r2,r3
+                asl r3,#8
+                or r2,r3
+                ret
+
+// bin_read: the open analogizer.bin (r2 its size) into set_video and set_snac
+// (r3-r6; keeps r1, r2 and the table pass's r7-r11). Both stay Off (0) unless
+// the file is 4 bytes with enable set; then each field maps on its own.
+bin_read:
+                cmp r2,#4
+                ret nz                      // not the Toolbox's 4-byte word: Off
+                ld r3,#buf
+                ld r4,#4
+                read r3,r4
+                ret nz
+                ld.b r4,(buf)               // bits 7:0: SNAC type 4:0, enable 5, assignment 1:0 in 7:6
+                ld r3,r4
+                and r3,#0x20
+                ret z                       // enable 0: Off
+//@extras
+                ld.b r6,(buf+p480_byte)     // the core uses it only when the video is YPbPr
+                lsr r6,#p480_shift
+                and r6,#1
+                asl r6,#1
+                ld.b (set_extras),r6
+//@end
+                ld.b r5,(buf+1)             // bits 15:8: assignment 3:2 in 1:0, video in 5:2
+                ld r6,r5
+                lsr r6,#2
+                and r6,#0xf
+                cmp r6,#5
+                jp nc,br_scan
+                add r6,#1                   // 0-4 RGBS .. Y/C PAL: the core's 1-5
+                jp br_video
+br_scan:
+                cmp r6,#10
+                jp nc,br_snac               // 10-15: no such mode, Off
+                ld r6,#6                    // 5-9 scandoubler: RGBHV 31 kHz
+br_video:
+                ld.b (set_video),r6
+br_snac:
+                ld r6,r4
+                and r6,#0x1f
+                cmp r6,#0x11                // PlayStation digital pad
+                jp z,br_psx
+                cmp r6,#0x13                // PlayStation analog pad
+                ret nz                      // another console's adapter: Off
+br_psx:
+//@extras
+                ld.b r6,(buf+card_byte)     // a PlayStation adapter: its memory card, whatever the ports
+                lsr r6,#card_shift
+                and r6,#1
+                ld.b r3,(set_extras)
+                or r6,r3
+                ld.b (set_extras),r6
+//@end
+                ld r6,r4
+                lsr r6,#6                   // assignment 1:0
+                ld r3,r5
+                and r3,#3
+                asl r3,#2
+                or r6,r3                    // assignment 3:0
+                cmp r6,#3
+                ret nc                      // swaps, ports 3-4: no match here, Off
+                add r6,#1                   // 0 P1->P1, 1 P1->P2, 2 P1,P2->P1,P2: Port 1, Port 2, All Ports
+                ld.b (set_snac),r6
                 ret
 
 // licence: the open disc image's region (sector 4 licence text) into r7,

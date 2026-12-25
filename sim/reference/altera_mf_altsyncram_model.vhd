@@ -20,7 +20,8 @@ package altera_mf_components is
          power_up_uninitialized, read_during_write_mode_port_a, read_during_write_mode_port_b,
          read_during_write_mode_mixed_ports, wrcontrol_wraddress_reg_b, init_file : string := "UNUSED";
          numwords_a, numwords_b, widthad_a, widthad_b, width_a, width_b : natural := 1;
-         width_byteena_a, width_byteena_b : natural := 1);
+         width_byteena_a, width_byteena_b : natural := 1;
+         maximum_depth : natural := 0);   -- accepted, not used (spu-reverb-planes)
       port (
          address_a : in std_logic_vector(widthad_a - 1 downto 0);
          address_b : in std_logic_vector(widthad_b - 1 downto 0) := (others => '1');
@@ -49,7 +50,8 @@ entity altsyncram is
       power_up_uninitialized, read_during_write_mode_port_a, read_during_write_mode_port_b,
       read_during_write_mode_mixed_ports, wrcontrol_wraddress_reg_b, init_file : string := "UNUSED";
       numwords_a, numwords_b, widthad_a, widthad_b, width_a, width_b : natural := 1;
-      width_byteena_a, width_byteena_b : natural := 1);
+      width_byteena_a, width_byteena_b : natural := 1;
+      maximum_depth : natural := 0);   -- accepted, not used (spu-reverb-planes)
    port (
       address_a : in std_logic_vector(widthad_a - 1 downto 0);
       address_b : in std_logic_vector(widthad_b - 1 downto 0) := (others => '1');

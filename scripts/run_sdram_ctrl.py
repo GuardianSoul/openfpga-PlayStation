@@ -42,6 +42,7 @@ def main():
     parser.add_argument('--pins', action='store_true', help='also write ours-pins.log (chip pins every clk3) in the work directory')
     parser.add_argument('--hint', action='store_true', help='drive the read-hint ports (controllers with prepare_ram_read_hint.py)')
     parser.add_argument('--immediate', action='store_true', help='request a scalar read that follows one on the edge that sees its ready')
+    parser.add_argument('--cheats', action='store_true', help='half of the ch3 requests are cheat accesses to the main RAM rows the CPU and DMA use (needs --open-row)')
     parser.add_argument('--ctrl', type=Path, default=ROOT/'rtl/memory/psx_sdram_ctrl.sv', help='controller source (e.g. a prepare step\'s output)')
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--main4', type=int, choices=(0, 1, 2), default=0, help='bench map for a prepare_main_4bank.py controller (1 plain, 2 --hash)')
@@ -68,11 +69,15 @@ def main():
                ROOT/'sim/memory/tb_psx_sdram_ctrl.sv']
     params = [f'-Ptb_psx_sdram_ctrl.OPS={args.ops}', f'-Ptb_psx_sdram_ctrl.SEED={args.seed}',
               f'-Ptb_psx_sdram_ctrl.CAS={args.cas}', f'-Ptb_psx_sdram_ctrl.SPU_FIRST={args.spu_first_param}',
-              f'-Ptb_psx_sdram_ctrl.OPEN_ROW={int(args.open_row)}', f'-Ptb_psx_sdram_ctrl.MAIN4={args.main4}', f'-Ptb_psx_sdram_ctrl.IMMEDIATE={int(args.immediate)}',
+              f'-Ptb_psx_sdram_ctrl.OPEN_ROW={int(args.open_row)}', f'-Ptb_psx_sdram_ctrl.MAIN4={args.main4}', f'-Ptb_psx_sdram_ctrl.IMMEDIATE={int(args.immediate)}', f'-Ptb_psx_sdram_ctrl.CHEATS={int(args.cheats)}',
               f'-Ptb_psx_sdram_ctrl.DCLK={args.dclk}',
               f'-Ptb_psx_sdram_ctrl.TAC={tac}', f'-Ptb_psx_sdram_ctrl.TOH={args.toh}', f'-Ptb_psx_sdram_ctrl.TRET={args.tret}']
-    subprocess.run([iverilog, '-g2012', '-o', str(work/'tb.vvp'), '-s', 'tb_psx_sdram_ctrl', *params, *(['-DHINT_PORTS'] if args.hint else []),
-                    *map(str, sources)], check=True)
+    build = ['-g2012', '-o', str(work/'tb.vvp'), '-s', 'tb_psx_sdram_ctrl', *params, *(['-DHINT_PORTS'] if args.hint else []),
+             *(['-DROWSEL_PORTS'] if 'ch1_adr_x' in args.ctrl.read_text() else []), *map(str, sources)]   # adr-rowsel / hint-rowsel: both candidates and the choice
+    first = subprocess.run([iverilog, *build], capture_output=True, text=True)
+    if first.returncode:   # a composed controller may use a wire above its declaration, which newer versions refuse unless told not to
+        if 'declaration after use' not in first.stdout + first.stderr: sys.exit(first.stdout + first.stderr)
+        subprocess.run([iverilog, '-gno-strict-declaration', *build], check=True, stderr=subprocess.DEVNULL)
     print('work', work)
     run = subprocess.run([vvp, '-n', str(work/'tb.vvp')] + (['+pins'] if args.pins else []), cwd=work, capture_output=True, text=True, timeout=3600)
     (work/'sim.log').write_text(run.stdout + run.stderr)
@@ -85,7 +90,7 @@ def main():
         print('ERROR refresh rate: %s refreshes in %s clk3' % (ours_summary['refreshes'], ours_summary['clk3']))
         failed = True
     for line in run.stdout.splitlines():
-        if line.startswith('ERROR'): print(line)
+        if line.startswith(('ERROR', 'cheat')): print(line)
     for kind in sorted(ours):
         row = dict(ours=dict(min=min(ours[kind]), mean=round(statistics.mean(ours[kind]), 2), max=max(ours[kind])))
         report['latency'][kind] = row

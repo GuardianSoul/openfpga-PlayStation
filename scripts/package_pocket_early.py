@@ -53,6 +53,9 @@ def main():
     parser.add_argument('--one-file-disc', action='store_true', help='prepare --one-file-disc: disc n is one .bin in slot 100*n+1 and its track table (.trk) in 100*n+2 (make_pocket_instances.py merges track files)')
     parser.add_argument('--multi-track', type=int, default=0, help='Discs as instance JSONs: cue slot 100, track bins 101..100+N (prepare --multi-track N)')
     parser.add_argument('--logo-skip-setting', action='store_true', help='Menu checkbox "Skip BIOS Logo" (prepare --logo-skip-setting)')
+    parser.add_argument('--fixed-digital', action='store_true', help='test cores (prepare_pgxp_test_cuts.py --no-dualshock): no Controller Mode / Enable DualShock menu item')
+    parser.add_argument('--test-note', action='append', default=[], help='test cores: a line for info.txt (repeatable)')
+    parser.add_argument('--pgxp-setting', action='store_true', help='Core Settings checkbox "PGXP", off by default (bridge 0x500000A0, id 58; scripts/prepare_pgxp_064.py)')
     parser.add_argument('--turbo-setting', action='store_true', help='Menu checkbox "Turbo Mode": off (default) / on (scripts/prepare_turbo_setting.py, bridge 0x50000080)')
     parser.add_argument('--disc-readback', action='store_true', help='With --disc-menu: the bitstream has the Swap Discs read path (scripts/prepare_save_disc_readback.py), so the setting is not writeonly and the menu follows a Memory load\'s disc switch. Never without that RTL')
     parser.add_argument('--restart-game', action='store_true', help='Core Settings action "Restart Game" (scripts/prepare_restart_game.py, bridge 0x50000088): resets the console, keeping the disc')
@@ -357,6 +360,12 @@ def main():
         # its shell runs at full speed. Off gives the console's own timing.
         variables.append({'name': 'Fast BIOS Boot', 'id': 36, 'type': 'check', 'enabled': True, 'persist': True,
                           'writeonly': True, 'address': '0x50000070', 'defaultval': 1, 'value': 1, 'value_off': 0})
+    if args.pgxp_setting:
+        # pgxp-064 (docs/pgxp.md "Menu"): sub-pixel vertex precision, off by default and remembered. id 58 /
+        # 0x500000A0 (56 / 0x94 are az_split480's YPbPr 480p and card entries, 57 / 59 Analogizer; the PSX065Pgxp1
+        # bitstream alone has the setting at 0x94).
+        variables.append({'name': 'PGXP', 'id': 58, 'type': 'check', 'enabled': True, 'persist': True,
+                          'writeonly': True, 'address': '0x500000A0', 'defaultval': 0, 'value': 1, 'value_off': 0})
     if args.turbo_setting:
         # prepare --turbo-setting: Off (default) keeps the PS1 timing; On skips PS1
         # RAM/CPU/DMA wait states (MiSTer turbo without the GTE part). Faster than a PS1.
@@ -374,7 +383,9 @@ def main():
             parser.error('--turbo-setting: this project was not prepared with --turbo-setting')
         variables.append({'name': 'Turbo Mode', 'id': 42, 'type': 'check', 'enabled': True, 'persist': True,
                           'writeonly': True, 'address': '0x50000080', 'defaultval': 0, 'value': 1, 'value_off': 0})
-    if args.analog_setting:
+    if args.fixed_digital:
+        pass   # test core: Controller Mode fixed at Digital in the RTL
+    elif args.analog_setting:
         if not args.dualshock: parser.error('--analog-setting needs --dualshock')
         # prepare --analog-setting: always a DualShock; Digital or Analog mode,
         # switched at run time like the controller's Analog button. A new id,
@@ -446,7 +457,7 @@ def main():
                           'writeonly': True, 'address': '0x50000058', 'defaultval': 0, 'value': 1, 'value_off': 0})
     if args.dither_setting:
         # prepare --dither-setting: the PS1's dithering (on, as on the console) or off.
-        variables.append({'name': 'Dithering', 'id': 29, 'type': 'check', 'enabled': True, 'persist': True,
+        variables.append({'name': 'Enable Dithering', 'id': 29, 'type': 'check', 'enabled': True, 'persist': True,
                           'writeonly': True, 'address': '0x50000050', 'defaultval': 1, 'value': 1, 'value_off': 0})
     if args.fit_368 and not args.aspect_setting: parser.error('--fit-368 needs --aspect-setting')
     if args.dbl_320 and not args.fit_368: parser.error('--dbl-320 needs --fit-368')
@@ -541,7 +552,11 @@ def main():
         info.append(('Hold Select with L/R for L2/R2, with the D-Pad for the left stick and with A/B/X/Y for the right stick; '
                      'Core Settings change this.' if args.stick_settings else
                      'Hold Select: L = L2, R = R2, Y = L3, A = R3.'))
-    if args.dualshock and not args.analog_setting: info.append('A change to Enable DualShock takes effect when the game starts.')
+    if args.dualshock and not args.analog_setting and not args.fixed_digital: info.append('A change to Enable DualShock takes effect when the game starts.')
+    if args.pgxp_setting:
+        info.append('* PGXP (off by default): keeps sub-pixel vertex positions from the GTE so 3D polygons '
+                    'wobble less. Textures stay affine.')
+    info.extend(args.test_note)
     if args.allow_timing_failure: info.append('Built with known timing violations; glitches are possible.')
     (core/'info.txt').write_text('\n'.join(info) + '\n')
     assets = sd/'Assets'/args.platform/'common'; assets.mkdir(parents=True)

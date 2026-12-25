@@ -49,6 +49,16 @@ typedef unsigned char u8;
 #define PATH    ((volatile u8 *)0x2000)
 #define PATHW   ((volatile u32 *)0x2000)
 #define CHUNK   ((volatile u8 *)0x2200)
+#ifdef CUE_CHEATS
+#define WIN_END __attribute__((section(".winend")))   // behind the read window (link_cheats.ld)
+#else
+#define WIN_END
+#endif
+#ifdef CUE_CHEATS
+#define SMALL __attribute__((minsize))   // not on the way of a mount or a sector: room for those
+#else
+#define SMALL
+#endif
 
 // IO writes
 enum { W_CMD, W_IDLEN, W_OFF, W_DONE, W_UPD, W_FLAGS, W_DISC, W_CLR };
@@ -63,6 +73,7 @@ enum { R_STATUS, R_UOFF, R_CHEAT };
 // in bit 31
 #define CH_ON   (1u << 29)
 #define CH_BUSY 0x80000000u
+#define CH_HOLD 0x10000u       // a save holds the drive (save-readout-end)
 #define CLR_CHEAT 0x80000000u   // W_CLR: start the main RAM access W_IDLEN and W_OFF describe
 #define ST_ERR   7u
 #define ST_CMD   8u      // a command is running
@@ -197,7 +208,11 @@ NOINLINE static u32 cmd(u32 kind, u32 id, u32 off, u32 len) {
     IO[W_IDLEN] = id | len << 16;
     IO[W_OFF] = off;
     for (u32 retry = kind == K_READ;; retry = 0) {
+#ifdef CUE_CHEATS
+        while (IO[R_CHEAT] & CH_HOLD) ;   // CHEATS=1 RTL: the same bit, beside the cheat port's
+#else
         while (IO[R_CHEAT] == 0x10000u) ;
+#endif
         IO[W_CMD] = kind;
         u32 n = retry_wait << 3;
         while ((s = IO[R_STATUS]) & ST_CMD)
@@ -282,6 +297,26 @@ NOINLINE static u32 tsz_word(u32 i) {
 }
 
 // ---------------- cue text ----------------
+#ifdef CUE_CHEATS
+// Every letter of a cue comes through here: nothing is saved on the stack while it is in the window. (One function with
+// the read in it saves 5 registers for each.)
+NOINLINE static int getb(void);
+NOINLINE static int more(void) {
+    u32 base = cpos & ~3u, left = cue_size - base, len = left >= 256 ? 256 : left & ~3u;
+    if (!len) { base = cue_size - 4; len = 4; }   // under a word left: the last word
+    clen = 0;
+    if (cmd(K_READ, pick, base, len)) return -2;
+    cbase = base; clen = len;
+    return getb();
+}
+NOINLINE static int getb(void) {
+    if (cpos >= cue_size) return -1;
+    u32 at = cpos - cbase;   // a backwards seek wraps it beyond the window
+    if (at >= clen) return more();
+    cpos++;
+    return CHUNK[at];
+}
+#else
 NOINLINE static int getb(void) {
     if (cpos >= cue_size) return -1;
     // A backwards seek wraps the unsigned offset beyond the 256-byte window.
@@ -295,6 +330,7 @@ NOINLINE static int getb(void) {
     }
     return CHUNK[cpos++ - cbase];
 }
+#endif
 NOINLINE static void adv(void) { if (c >= 0) c = getb(); }
 static int space(int x) { return x == ' ' || x == '\t' || x >= 0x80; }   // high bytes: a UTF-8 BOM
 static int eol(int x) { return x == '\n' || x == '\r' || x < 0; }
@@ -414,6 +450,16 @@ NOINLINE static int parse(void) {
 
 // Build "<cue folder><name of file k>" in the path struct and open it into
 // FILE_SLOT; its error (0 = open).
+#ifdef CUE_CHEATS   // code space: one copy of open()'s and open_disc()'s loops
+// base with the disc number fb into the path struct; its length.
+NOINLINE static u32 base_path(void) {
+    u32 i = 0;
+    for (; i < 255 && base[i]; i++) PATH[i] = base[i];
+    PATH[i] = 0;
+    for (u32 m = 0; m < nmarks; m++) PATH[marks[m]] = fb;
+    return i;
+}
+#endif
 __attribute__((minsize)) NOINLINE static u32 open(u32 k) {
     u32 off = fname[k] & 0xffff, len = fname[k] >> 16 & 0xff, at = off & 3, err;
     if (rd == DISC_SLOT) { open_file = k; return 0; }
@@ -432,9 +478,13 @@ __attribute__((minsize)) NOINLINE static u32 open(u32 k) {
     err = opn(OPEN_SLOT);
     // A one-file cue whose .bin was renamed along with it: "<cue name>.bin".
     if (err && nphys == 1 && fb) {
+#ifdef CUE_CHEATS
+        u32 i = base_path();
+#else
         u32 i = 0;
         for (; i < 255 && base[i]; i++) PATH[i] = base[i];
         for (u32 m = 0; m < nmarks; m++) PATH[marks[m]] = fb;
+#endif
         if (i > 4 && PATH[i - 4] == '.') {
             PATH[i - 3] = 'b'; PATH[i - 2] = 'i'; PATH[i - 1] = 'n'; PATH[i] = 0;
             err = opn(OPEN_SLOT);
@@ -508,6 +558,13 @@ NOINLINE static void fail_at(int mode) {
 }
 
 static void cue(u32 slot, u32 size, int mode);
+#ifdef CUE_CHEATS
+#define NEW_GAME name_key = 0   // load_cheats() sees another game and looks again
+#ifndef CUE_CHEATS_WAKE
+static u32 held;
+#endif
+static u32 ncheat, name_key, name_sum;   // name_sum: of the picked file's name without folder and extension (docs/cheat-file.md), 0 for none
+#endif
 
 // A game JSON: APF loads its slots. One from make_pocket_instances.py has
 // the track table in TABLE_SLOT; Pocket Sync's and pupdate's have only the
@@ -531,6 +588,9 @@ __attribute__((minsize)) static void game_json(void) {
 __attribute__((minsize)) static void mount(u32 slot) {   // launch-retry-bounded: minsize (mount-only) makes room for the bounded retry
     int mode = slot == LAUNCH_SLOT ? M_LAUNCH : M_PICK;
     pick = slot; cur = 0; m3u_n = 0;
+#ifdef CUE_CHEATS
+    ncheat = 0; NEW_GAME; name_sum = 0;
+#endif
     if (cmd(K_READ, slot, 0, 4)) {
         // Nothing readable: APF's game JSON, which may well read so with its
         // disc in slot 101. Picked cues and images have no slot 101.
@@ -559,8 +619,8 @@ __attribute__((minsize)) static void mount(u32 slot) {   // launch-retry-bounded
 
 // Where base names its disc number ("(Disc d)" in the folder and the file
 // name, at most four), and that number in cur.
-NOINLINE static void find_marks(void) {
-    static const char pat[] = "(Disc ";
+SMALL NOINLINE static void find_marks(void) {
+    static const char WIN_END pat[] = "(Disc ";
     nmarks = 0; cur = 0;
     for (u32 i = 0; i + 7 < 256 && base[i]; i++) {
         u32 j = 0;
@@ -574,11 +634,16 @@ NOINLINE static void find_marks(void) {
 
 // Open disc k's cue (base with its number) into CUE2_SLOT; its error.
 static u32 open_disc(u32 k) {
+#ifdef CUE_CHEATS
+    fb = '0' + k;
+    base_path();
+#else
     u32 i = 0;
     for (; i < 255 && base[i]; i++) PATH[i] = base[i];
     PATH[i] = 0;
     for (u32 m = 0; m < nmarks; m++) PATH[marks[m]] = '0' + k;
     fb = '0' + k;
+#endif
     PATHW[64] = 0; PATHW[65] = 0;
     u32 err = opn(CUE2_SLOT);
     IO[W_CLR] = CLR_MENU;
@@ -598,7 +663,7 @@ static const u32 lc_msf[16] = {0x030805, 0x030956, 0x031310, 0x031429, 0x031524,
 // no open by path, which the Pocket refused (Ape Escape EU got no mask
 // from the list). Older game JSONs still look beside the cue.
 #define SBI_SLOT 99u
-NOINLINE static u32 sbi_mask(u32 n) {
+SMALL NOINLINE static u32 sbi_mask(u32 n) {
     u32 slot = SBI_SLOT, mask = 0;
     if (!json || cmd(K_READ, SBI_SLOT, 0, 4)) {
         if (n < 4 || PATH[n - 4] != '.') return 0;
@@ -625,7 +690,7 @@ NOINLINE static u32 sbi_mask(u32 n) {
 // A cue (at most 16 KiB) in slot: its folder, its text, its files. For a
 // menu Disc the path struct already holds its path.
 static void playlist(u32 slot, int mode);
-static void cue(u32 slot, u32 size, int mode) {
+SMALL static void cue(u32 slot, u32 size, int mode) {
     int preset = mode & PRESET;
     mode &= 3;
     pick = slot;
@@ -637,10 +702,19 @@ static void cue(u32 slot, u32 size, int mode) {
     }
     u32 i = 0;
     dirlen = 0;
+#ifdef CUE_CHEATS
+    u32 h = 0, x;
+    for (; i < 255 && (x = PATH[i]); i++) {
+        if (!preset) { base[i] = x; if (x == '.') name_sum = h; }
+        h = h * 33 + x;
+        if (x == '/') { dirlen = i + 1; h = 0; }
+    }
+#else
     for (; i < 255 && PATH[i]; i++) {
         if (PATH[i] == '/') dirlen = i + 1;
         if (!preset) base[i] = PATH[i];
     }
+#endif
     if (i == 255) { fail(mode); return; }
     if (!preset) {
         base[i] = 0;
@@ -747,7 +821,7 @@ static void cue(u32 slot, u32 size, int mode) {
 // '/'. Its error. The entry is read with getb(), which never reads past the
 // playlist's end (a last line without a newline: APF fails such reads).
 static u32 m3u_dir;
-NOINLINE static u32 open_entry(u32 k) {
+SMALL NOINLINE static u32 open_entry(u32 k) {
     u32 off = m3u_ent[k - 1] & 0xffff, len = m3u_ent[k - 1] >> 16, d = 0, err;
     pick = m3u_slot & 0xff; cue_size = m3u_slot >> 8; clen = 0; cpos = off;
     if (getb() != '/') d = m3u_dir;
@@ -766,7 +840,7 @@ NOINLINE static u32 open_entry(u32 k) {
 
 // Mount the playlist entry open in CUE2_SLOT: a cue, or a plain image read
 // through CUE2_SLOT.
-static void mount_entry(int mode) {
+SMALL static void mount_entry(int mode) {
     if (cmd(K_READ, CUE2_SLOT, 0, 4)) { fail(mode); return; }
     if (CHUNK[0] == 0) {
         u32 n = probe(CUE2_SLOT, 2352, 18), bytes = sectors_to_bytes(n);
@@ -789,7 +863,7 @@ static void entry(u32 k, int mode) {
 
 // A playlist in slot (base holds its path): up to five entries, then the
 // first one.
-static void playlist(u32 slot, int mode) {
+SMALL static void playlist(u32 slot, int mode) {
     m3u_slot = slot | cue_size << 8; m3u_dir = dirlen; m3u_n = 0; nmarks = 0;
     cbase = clen = cpos = 0;
     c = getb();
@@ -809,7 +883,7 @@ static void playlist(u32 slot, int mode) {
 // The menu asks for Disc k (1-5): load that sibling of the current cue or
 // that playlist entry, if the game has it (a disc that fails to mount
 // brings the current one back). The menu Disc is recorded either way.
-static void menu_load(u32 k) {
+SMALL static void menu_load(u32 k) {
     if (m3u_n) {
         // An entry that does not open (a disc the folder lacks) leaves the
         // current disc: the current entry is mounted again, which puts back
@@ -841,7 +915,7 @@ static void menu_load(u32 k) {
 // failed to mount keeps the current one while the menu Disc is recorded, so
 // mount_failed with cue_mounted (or the plain image) means "Disc k was not
 // loaded". A game without "(Disc n)" names or a playlist is disc 1.
-static void menu_disc(u32 k) {
+SMALL static void menu_disc(u32 k) {
     menu_load(k);
     if (!(flags & (F_MOUNTED | F_VDISC))) return;   // nothing mounted: fail() already set it
     setf((cur ? cur : 1) == k ? flags & ~F_FAILED : flags | F_FAILED);
@@ -937,10 +1011,22 @@ static u32 menu_now(void) { return (IO[R_STATUS] >> 8 & 3) | (IO[R_UOFF] >> 29 &
 // ---------------- cheats ----------------
 // GameShark codes: type << 24 | address, and the value.
 #define CHT_SLOT 98u
+#ifdef CUE_CHEATS
+#define MAXC 30u    // fills the path struct's unused bytes 0x2108-0x21BF (link_cheats.ld)
+#define CHT_RAM __attribute__((section(".hole")))
+#else
 #define MAXC 32u
-static u32 ch_a[MAXC] BIG;
-static unsigned short ch_v[MAXC] BIG;
-static u32 ncheat, vbl_seen;
+#define CHT_RAM BIG
+#endif
+static u32 ch_a[MAXC] CHT_RAM;
+static unsigned short ch_v[MAXC] CHT_RAM;
+#ifndef CUE_CHEATS
+static u32 ncheat;
+#endif
+static u32 vbl_seen;
+#ifdef CUE_CHEATS
+#define CHT_TRIES 8u
+#endif
 
 // Codes from the text in CHT_SLOT: an 8-digit hex word followed by a 4-digit
 // one ("80012345 0063", libretro's "80012345+0063"); lines starting with #
@@ -948,6 +1034,102 @@ static u32 ncheat, vbl_seen;
 // "cheatN_enable = true" line follows them (a line naming "enable" without
 // "true" drops the codes since the previous such line); a plain list has no
 // such lines and keeps every code.
+#ifdef CUE_CHEATS
+// CUE_CHEATS (release062 area061_cheats.py): the codes come from one binary file with a fixed path, written by the
+// cheat manager (docs/cheat-file-format.md). No data slot of its own (all 32 are taken): it is opened into the track
+// sizes' slot, which only a boot mount's size pass reads. Looked for once the Cheats setting is on and the BIOS has the
+// game's boot name in RAM; the stream's reads go in between.
+#undef CHT_SLOT
+#define CHT_SLOT 97u
+#define CHUNKW ((volatile u32 *)CHUNK)
+#define R_NAME 3u             // 0x0C
+#define BOOT_NAME 0xB8B0u   // "cdrom:\SLUS_005.94;1", the kernel's copy (the save states' game check reads it too)
+static u32 looked;
+static const char WIN_END cheats_path[] = "/Assets/cheats/common/PlayStation.bin";
+#ifndef CUE_NO_EXTRAS
+static const char WIN_END extras_path[] = "/Assets/playstation/common/playstation_settings.txt";
+#endif
+SMALL NOINLINE static u32 open_cht(const char *p, u32 *tries) {   // the card's errors 5 and 7: asked again a frame later   // open() needs the path struct's folder again afterwards
+    u8 keep[52]; u32 i = 0;
+    do { keep[i] = PATH[i]; PATH[i] = p[i]; } while (p[i++]);
+    PATHW[64] = 0; PATHW[65] = 0;
+    u32 e = opn(CHT_SLOT);
+    IO[W_CLR] = CLR_MENU;
+    while (i--) PATH[i] = keep[i];
+    *tries = (e == 5 || e == ERR_ABORTED) ? *tries - 1 : 0;
+    return e;
+}
+// The extras' settings (scripts/extras_settings.py, step area061_extras_file.py): read once a launch, also after a
+// wake, at the first frame after the mount. No file: the settings word stays 0, everything off. Not with CUE_NO_EXTRAS
+// (step area061_cheats_only.py).
+#ifndef CUE_NO_EXTRAS
+#include "extras_table.h"
+#define W_EXTRAS 24u   // 0x80000060
+static u32 extras_left;
+#endif
+// A sum of letters, small ones as capitals: a settings line's, and the running game's name below.
+NOINLINE static u32 add(u32 h, u32 x) { return h + ((h << 5 | h >> 27) ^ (x & 64 ? x & ~32u : x)); }
+#ifndef CUE_NO_EXTRAS
+SMALL NOINLINE static void load_extras(void) {
+    if (open_cht(extras_path, &extras_left)) return;
+    u32 save_pick = pick, save_size = cue_size, h = 0, set = 0; int x;
+    pick = CHT_SLOT; cue_size = measure(CHT_SLOT, 1, 11); clen = 0; cpos = 0;
+    do {
+        x = getb();
+        if (x == '#' || x == ';') while (!eol(x = getb())) ;
+        if (eol(x)) {
+            for (const u32 *p = extras; p < extras + sizeof extras / 4; p++) {
+                u32 w = *p, b = w >> 5 & 31;
+                if (!((w >> 10 ^ h) << 10)) set = (set & ~(((2u << (w & 3)) - 1) << b)) | (w >> 2 & 7) << b;
+            }
+            h = 0;
+        } else if (x > ' ' && x < 0x7f) h = add(h, x);
+    } while (x >= 0);
+    pick = save_pick; cue_size = save_size; clen = 0;
+    if (x == -1) IO[W_EXTRAS] = set;   // -2: a read failed
+}
+#endif
+NOINLINE static u32 ram(u32 a, u32 rnw, u32 byte, u32 v);
+NOINLINE static u32 peek(u32 a, u32 byte) { return ram(a, 1, byte, 0); }
+NOINLINE static u32 cht_read(u32 off, u32 len) {   // the game may already read the disc
+    if (IO[R_STATUS] & ST_U) serve(0);
+    clen = 0;
+    return cmd(K_READ, CHT_SLOT, off, len);
+}
+// Which game runs: a sum of the boot name the kernel keeps in RAM ("cdrom:\\SLUS_005.94;1"), from the last ':' or '\\'
+// to the ';', small letters as capitals. The core makes it as the BIOS writes the name (R_NAME, area061_cheats.py), so
+// the game's RAM is not read for it. A wake or a loaded Memory brings the name without the BIOS: then it is read, once,
+// and goes into the same sum; not without a cheat file (error 3), so that such a card never costs the game a clock.
+SMALL NOINLINE static void load_cheats(void) {
+    u32 h = IO[R_NAME], t = 1, g, n, sum;
+#ifdef CUE_CHEATS_WAKE   // step area061_cheats_wake.py: a sum of 1 = a load (a wake too) put a name back with words; asked once
+    if (h == 1 && name_key != 1 && (ncheat || open_cht(cheats_path, &t) != 3)) {
+#else
+    if (held && (ncheat || (!h && open_cht(cheats_path, &t) != 3))) {
+#endif
+        for (t = BOOT_NAME; t < BOOT_NAME + 32; t++) peek(t, 1); h = IO[R_NAME]; }
+#ifndef CUE_CHEATS_WAKE
+    held = 0;
+#endif
+    if (h != name_key) { name_key = h; looked = CHT_TRIES; ncheat = 0; }
+    if (!h || !looked) return;   // no name: the BIOS has not started the game yet
+    if (open_cht(cheats_path, &looked) || cht_read(0, 32) || CHUNKW[0] != 0x31544843 || CHUNKW[1] != 0x315350) return;   // "CHT1", "PS1"
+    for (t = CHUNKW[2], g = CHUNKW[3];; t += 32) {
+        if (!g-- || cht_read(t, 32)) return;
+        for (sum = n = 0; n < 11; n++) sum = add(sum, CHUNK[n]);
+        n = CHUNKW[3];
+        if (n ? n == name_sum : sum == h) break;   // for one name of the file the game was started with, or for its code
+    }
+    t = CHUNKW[4]; g = CHUNKW[5]; sum = CHUNKW[6];
+    for (n = 0; g; g--, t += 8) {
+        if (cht_read(t, 8)) return;
+        u32 a = CHUNKW[0], v = CHUNKW[1];
+        sum -= a + v;
+        if (n < MAXC) { ch_a[n] = a; ch_v[n++] = v; }
+    }
+    if (!sum) ncheat = n;   // else a file not written to its end
+}
+#else
 static int hexval(int x) { x = upper(x); return digit(x) ? x - '0' : x >= 'A' && x <= 'F' ? x - 'A' + 10 : -1; }
 NOINLINE static void load_cheats(void) {
     ncheat = 0;
@@ -973,8 +1155,9 @@ NOINLINE static void load_cheats(void) {
         if (x < 0) break;
     }
 }
+#endif
 
-#if !defined(CUE_GENTABLE) && !defined(CUE_NO_CHEATS)   // CUE_GENTABLE / CUE_NO_CHEATS builds are for psx_cue_mount
+#if defined(CUE_CHEATS) || !defined(CUE_GENTABLE) && !defined(CUE_NO_CHEATS)   // CUE_GENTABLE / CUE_NO_CHEATS builds are for psx_cue_mount
                                                          // CHEATS=0: R_CHEAT's CH_ON reads 0, nothing applies codes
 // One main RAM access (byte, else halfword); a read's value.
 NOINLINE static u32 ram(u32 a, u32 rnw, u32 byte, u32 v) {
@@ -991,6 +1174,33 @@ NOINLINE static u32 ram(u32 a, u32 rnw, u32 byte, u32 v) {
 // 16-bit; 20, 21 8-bit), conditions on the next code (D0-D3 16-bit, E0-E3
 // 8-bit: equal, not equal, less, greater) and the serial 50 code. Others
 // are ignored. The stream's reads go first.
+#ifdef CUE_CHEATS
+SMALL NOINLINE static void apply_cheats(void) {   // the same codes in less room: bit 5 of the type is set for the byte codes
+    for (u32 i = 0; i < ncheat; i++) {
+        if (IO[R_STATUS] & ST_U) serve(0);
+#ifdef CUE_CHEATS_WAKE
+        if (!(IO[R_CHEAT] & CH_ON)) return;   // off while the save routine runs: a load is putting the game's RAM back
+#else
+        if (IO[R_CHEAT] & CH_HOLD) return;   // a Memory is being saved or loaded
+#endif
+        u32 a = ch_a[i], v = ch_v[i], op = a >> 28, k = a >> 24 & 15, byte = a >> 29 & 1, n = 1, step = 0, w = v, x;
+        if (op == 5) {
+            if (k || i + 1 >= ncheat) continue;
+            n = a >> 8 & 0xff; step = a & 0xff; a = ch_a[++i]; w = ch_v[i]; byte = a >> 29 & 1; op = 8;
+        } else if (op == 13 || op == 14) {
+            if (k > 3) continue;
+            if (byte) v &= 0xff;
+            x = peek(a, byte);
+            if ((k & 2 ? k & 1 ? x > v : x < v : (x == v) ^ k) == 0) i++;
+            continue;
+        } else if (op == 1 || op == 2) {
+            if (k > 1) continue;
+            x = peek(a, byte); w = k ? x - v : x + v;
+        } else if (k || (op != 3 && op != 8)) continue;
+        for (; n; n--, a += step, w += v) ram(a, 0, byte, w);
+    }
+}
+#else
 NOINLINE static void apply_cheats(void) {
     for (u32 i = 0; i < ncheat; i++) {
         if (IO[R_STATUS] & ST_U) serve(0);
@@ -1023,16 +1233,39 @@ NOINLINE static void apply_cheats(void) {
     }
 }
 #endif
+#endif
 
-void main(void) {
+SMALL void main(void) {
     nfiles = ntracks = total = dirlen = cue_size = bin = cur = ncheat = 0;
     cbase = clen = cpos = 0;
     open_file = NONE; pick = DISC_SLOT;
+#ifdef CUE_CHEATS
+    NEW_GAME;
+#ifndef CUE_NO_EXTRAS
+    extras_left = 0;
+#endif
+#endif
     setf(F_IDLE | F_ACCEPT);
     for (;;) {
         u32 s = IO[R_STATUS];
         if ((s & ST_U) && !(s & (ST_BOOT | ST_UPD | ST_MENU))) { serve(0); continue; }
         if (!(s & (ST_BOOT | ST_UPD | ST_MENU))) {
+#ifdef CUE_CHEATS
+            u32 cs = IO[R_CHEAT], v = cs >> 30 & 1;
+            if (v != vbl_seen) {   // once a frame
+                vbl_seen = v;
+#ifndef CUE_CHEATS_WAKE
+                if (cs & CH_HOLD) held = 1;
+                else
+#endif
+                if (flags & (F_MOUNTED | F_ALLC)) {
+#ifndef CUE_NO_EXTRAS
+                    if (extras_left) load_extras();
+#endif
+                    if (cs & CH_ON) { load_cheats(); apply_cheats(); }
+                }
+            }
+#else
             if (ncheat) {
                 u32 cs = IO[R_CHEAT], v = cs >> 30 & 1;
 #if !defined(CUE_GENTABLE) && !defined(CUE_NO_CHEATS)
@@ -1041,6 +1274,7 @@ void main(void) {
                 if (v != vbl_seen) { vbl_seen = v; }
 #endif
             }
+#endif
             continue;
         }
         // A pick or a menu Disc: stop the stream's reads. A read already
@@ -1062,11 +1296,21 @@ void main(void) {
                 if (w >> 2 < retry_wait) w <<= 1;
             }
         }
+#ifdef CUE_CHEATS
+        else if (s & ST_UPD) { IO[W_CLR] = ST_UPD | CLR_MENU; mount(DISC_SLOT); }
+#else
         else if (s & ST_UPD) { IO[W_CLR] = ST_UPD | CLR_MENU; ncheat = 0; mount(DISC_SLOT); }
+#endif
         else menu_disc(m + 1);
         setf((flags & ~F_DISC) | m << 8 | F_IDLE | (flags & F_MOUNTED ? 0 : F_ACCEPT));
         // The launched game's cheat list, read while the stream may run.
+#ifdef CUE_CHEATS
+#ifndef CUE_NO_EXTRAS
+        if (s & ST_BOOT) extras_left = CHT_TRIES;
+#endif
+#else
         if (s & ST_BOOT) load_cheats();
+#endif
         boot_sizes = 0;
         IO[W_CLR] = CLR_DISC | cur;   // the disc in the drive (0: unknown, disc 1) for the save device's DISC (audit-059 #17)
         if (IO[R_STATUS] & ST_U) serve(!(s & ST_MENU) || !(flags & F_FAILED));   // a read still failing ends with its error, unless a menu Disc kept the old disc

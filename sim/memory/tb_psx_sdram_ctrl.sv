@@ -22,6 +22,10 @@ module sdram_bench #(parameter PREFIX = "ours", parameter integer SEED = 1,
                      // IMMEDIATE: a scalar read that follows a scalar read is requested on the
                      // clk1x edge that sees the previous ready (no idle cycle in between)
                      parameter integer IMMEDIATE = 0,
+                     // CHEATS: half of the ch3 requests are cheat accesses, bytes and halfwords in main RAM rows the CPU, the
+                     // I-cache fills and both DMA directions use. They keep to the last 16 words of a row half, the others
+                     // start in its first 192, so that no result depends on who comes first
+                     parameter integer CHEATS = 0,
                      // ns: forwarded chip-clock delay, chip clock-to-data max / hold min, data return delay
                      parameter real DCLK = 2.0, TAC = 6.0, TOH = 2.5, TRET = 2.0) (
     input wire clk3, clk1,
@@ -42,6 +46,11 @@ module sdram_bench #(parameter PREFIX = "ours", parameter integer SEED = 1,
     wire [127:0] ch1_dout;
     wire ch1_ready, ch2_ready, ch3_ready, dma_wr, dma_rp, ram_idle;
     wire [3:0] cache_wr; wire [7:0] cache_addr;
+    // ROWSEL_PORTS (controllers with adr-rowsel / hint-rowsel): the address and the candidates it was chosen from, with the choice; the others are its complement here
+    function automatic [50:0] both(input [24:0] x); both = {x[2], x[2] ? x : ~x, x[2] ? ~x : x}; endfunction
+    function automatic [76:0] three(input [24:0] x);
+        three = x[3:2] == 1 ? {2'd1, ~x, x, ~x} : x[3:2] == 2 ? {2'd2, x, ~x, ~x} : {2'd0, ~x, ~x, x};
+    endfunction
     // dmafifo (fall-through, clk3x)
     reg [26:0] fifo_adr [0:15]; reg [31:0] fifo_dat [0:15];
     reg [4:0] fifo_w = 0, fifo_r = 0;
@@ -55,6 +64,7 @@ module sdram_bench #(parameter PREFIX = "ours", parameter integer SEED = 1,
             .SDRAM_nWE(nwe), .SDRAM_nRAS(nras), .SDRAM_nCAS(ncas), .SDRAM_CKE(cke), .SDRAM_CLK(chip_clk),
             .refreshForce(refresh_force), .ram_idle(ram_idle),
             `ifdef HINT_PORTS .ch1_hint_req(ch1_hint_req), .ch1_hint_addr(ch1_hint_addr), `endif
+            `ifdef ROWSEL_PORTS .ch1_adr_x(both(ch1_addr[24:0])), .ch2_adr_x(both(ch2_addr[24:0])), .ch1_hint_x(three(ch1_hint_addr[24:0])), `endif
             .ch1_addr(ch1_addr), .ch1_dout(ch1_dout), .ch1_dout32(ch1_dout32), .ch1_din(16'h0), .ch1_req(ch1_req),
             .ch1_rnw(1'b1), .ch1_dma(ch1_dma), .ch1_cntDMA(ch1_cnt), .ch1_cache(ch1_cache), .ch1_ready(ch1_ready),
             .cache_wr(cache_wr), .cache_data(cache_data), .cache_addr(cache_addr),
@@ -79,7 +89,7 @@ module sdram_bench #(parameter PREFIX = "ours", parameter integer SEED = 1,
     // ---------------------------------------------------- golden memory
     localparam integer GB = MAIN4 != 0 ? 20 : 18;
     reg [15:0] gold [0:(1<<GB)-1];
-    integer i, fd, cyc1 = 0, cyc3 = 0, local_errors = 0;
+    integer i, fd, cheats = 0, cyc1 = 0, cyc3 = 0, local_errors = 0;
     // DQ contention: the controller driving the bus while the chip still
     // drives a read beat (the chip releases T_AC + T_RET after the edge after
     // its last beat).
@@ -136,7 +146,10 @@ module sdram_bench #(parameter PREFIX = "ours", parameter integer SEED = 1,
     // FIFO region moves into main RAM (rows 8-11), since the OPEN_ROW map
     // puts bit 23 into the row and bank 3 holds SPU-region rows.
     function [26:0] rand_addr(input [1:0] bank, input integer r1, input integer r2);
-        if (OPEN_ROW != 0)
+        if (OPEN_ROW != 0 && CHEATS != 0)
+            rand_addr = {r2[8], r2[7], bank == 3 ? 2'd0 : bank, bank == 3 ? 13'd8 + r1[1:0] : (MAIN4 != 0 && bank == 0) ? {6'd0, r1[4:3], 2'b00, r1[2:0]} : {11'd0, r1[1:0]},
+                         r2[16] && r2[15] ? 2'b10 : r2[16:15], r2[14:9], 2'b00};
+        else if (OPEN_ROW != 0)
             rand_addr = {r2[8], r2[7], bank == 3 ? 2'd0 : bank, bank == 3 ? 13'd8 + r1[1:0] : (MAIN4 != 0 && bank == 0) ? {6'd0, r1[4:3], 2'b00, r1[2:0]} : {11'd0, r1[1:0]}, r2[16:9], 2'b00};
         else
             rand_addr = {r2[8], r2[7], bank, r1[12:0], r2[16:9], 2'b00};
@@ -313,6 +326,11 @@ module sdram_bench #(parameter PREFIX = "ours", parameter integer SEED = 1,
             end else begin                        // SPU halfword
                 adr[1:0] = {r2[0], 1'b0}; be = 4'b0011;
             end
+            if (CHEATS != 0 && r1[29]) begin      // a cheat code: a byte or halfword of main RAM (the firmware reads words of memory too)
+                adr = rand_addr(r1[28] ? 2'd0 : 2'd3, r1, r2); adr[9:6] = 4'hF; adr[1:0] = {r2[0], 1'b0};
+                be = r1[27] ? 4'b0011 : r1[26] ? 4'b0010 : 4'b0001; cheats = cheats + 1;
+                if (kind == 0) kind = 3;
+            end
             d = $random(seed3);
             @(posedge clk1);
             ch3_addr <= adr; ch3_din <= d; ch3_be <= be; ch3_rnw <= kind == 3; ch3_req <= 1; issue = cyc1 + 1;
@@ -387,19 +405,20 @@ module sdram_bench #(parameter PREFIX = "ours", parameter integer SEED = 1,
         $fdisplay(fd, "summary clk3 %0d refreshes %0d reads %0d writes %0d dma_words %0d tRFC_short %0d errors %0d",
                   cyc3, chip.refreshes, chip.reads, chip.writes, dma_checked, chip.warnings, errors);
         $fclose(fd);
+        if (CHEATS != 0) $display("cheat accesses %0d", cheats);
         done = 1;
     end
 endmodule
 
 module tb_psx_sdram_ctrl #(parameter integer OPS = 4000, parameter integer SEED = 1, parameter integer CAS = 2, parameter integer SPU_FIRST = 0, parameter integer OPEN_ROW = 0, parameter integer MAIN4 = 0,
-                          parameter integer IMMEDIATE = 0, parameter real DCLK = 2.0, TAC = 6.0, TOH = 2.5, TRET = 2.0);
+                          parameter integer IMMEDIATE = 0, parameter integer CHEATS = 0, parameter real DCLK = 2.0, TAC = 6.0, TOH = 2.5, TRET = 2.0);
     reg clk3 = 0, clk1 = 0;
     always #4.921 clk3 = ~clk3;     // 101.6064 MHz
     always #14.763 clk1 = ~clk1;    // 33.8688 MHz, edges aligned
     wire done_new;
     integer err_new;
     integer seed;
-    sdram_bench #(.PREFIX("ours"), .OPS(OPS), .SEED(SEED), .CAS(CAS), .SPU_FIRST(SPU_FIRST), .OPEN_ROW(OPEN_ROW), .MAIN4(MAIN4), .IMMEDIATE(IMMEDIATE), .DCLK(DCLK), .TAC(TAC), .TOH(TOH), .TRET(TRET)) ours (.clk3(clk3), .clk1(clk1), .done(done_new), .errors(err_new));
+    sdram_bench #(.PREFIX("ours"), .OPS(OPS), .SEED(SEED), .CAS(CAS), .SPU_FIRST(SPU_FIRST), .OPEN_ROW(OPEN_ROW), .MAIN4(MAIN4), .IMMEDIATE(IMMEDIATE), .CHEATS(CHEATS), .DCLK(DCLK), .TAC(TAC), .TOH(TOH), .TRET(TRET)) ours (.clk3(clk3), .clk1(clk1), .done(done_new), .errors(err_new));
     initial begin
         wait (done_new);
         $display("RESULT errors ours %0d", err_new);

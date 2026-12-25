@@ -2,6 +2,7 @@
 # psx_cue_mount firmware entry: stack at the top of the 16 KiB RAM.
     .section .init, "ax"
     .globl _start
+    .option norelax     # retry_wait stays at 0x10
 _start:
     li sp, 0x4000
     call main

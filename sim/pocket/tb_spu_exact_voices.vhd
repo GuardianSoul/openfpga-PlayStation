@@ -53,6 +53,7 @@ entity tb_spu_exact_voices is
              CNT7 : natural := 2;         -- SPUCNT bit 7 (reverb master enable): 0 / 1 forced, 2 random
              PRESET : natural := 0;       -- 1: short stable reverb preset, reverb registers not randomized
              TRAFFIC : natural := 0;      -- 1: guest traffic and RAM transfers after release
+             DMA_ACT : natural := 1;      -- 1: dma_transfer_active high during each TRAFFIC DMA transfer (as the release)
              WINDOW : natural := 64);
 end entity;
 architecture test of tb_spu_exact_voices is
@@ -89,6 +90,9 @@ architecture test of tb_spu_exact_voices is
     signal rvoff_pin : std_logic;
     signal cd_al,cd_ar,cd_bl,cd_br,cd_bl_own,cd_br_own : signed(15 downto 0) := (others=>'0');
     signal dma_rd,dma_wr : std_logic := '0';
+    -- dma_on: the release's dma_transfer_active (dma.vhd spuTransferActive = DMA4 channelOn), high from the
+    -- transfer's start to its last word; DMA_ACT = 0 keeps the old bench (input left at its default '0')
+    signal dma_on : std_logic := '0';
     signal dma_wdata : std_logic_vector(15 downto 0) := (others=>'0');
     signal compare, released, rd_compare, dump_req : boolean := false;
     signal mem_cmd : natural := 0;      -- 1 copy A -> B, 2 compare
@@ -133,7 +137,7 @@ begin
         sdram_rnw=>a.rnw, sdram_ena=>a.ena, sdram_dataRead=>rda, sdram_done=>dna,
         mem_ack=>'0', mem_DOUT=>(others=>'0'), mem_DOUT_READY=>'0', SS_reset=>reset, loading_savestate=>'0',
         SS_DataWrite=>ba.ss_wdata, SS_Adr=>ba.ss_adr, SS_wren=>ba.ss_wren, SS_rden=>ba.ss_rden, SS_DataRead=>ssa, SS_idle=>open,
-        save_spu_hold=>ba.hold, save_spu_quiet=>qa,
+        dma_transfer_active=>dma_on, save_spu_hold=>ba.hold, save_spu_quiet=>qa,
         SS_RAM_dataWrite=>ba.ram_wdata, SS_RAM_Adr=>ba.ram_adr, SS_RAM_request=>ba.ram_req, SS_RAM_rnw=>ba.ram_rnw,
         SS_RAM_dataRead=>ramqa, SS_RAM_done=>ramda);
     ub : entity work.spu_b port map (clk1x=>clk1x, clk2x=>clk2x, clk2xIndex=>clk2xIndex, ce=>'1', reset=>reset,
@@ -145,7 +149,7 @@ begin
         sdram_rnw=>b.rnw, sdram_ena=>b.ena, sdram_dataRead=>rdb, sdram_done=>dnb,
         mem_ack=>'0', mem_DOUT=>(others=>'0'), mem_DOUT_READY=>'0', SS_reset=>reset, loading_savestate=>'0',
         SS_DataWrite=>bb.ss_wdata, SS_Adr=>bb.ss_adr, SS_wren=>bb.ss_wren, SS_rden=>bb.ss_rden, SS_DataRead=>ssb, SS_idle=>open,
-        save_spu_hold=>bb.hold, save_spu_quiet=>qb,
+        dma_transfer_active=>dma_on, save_spu_hold=>bb.hold, save_spu_quiet=>qb,
         SS_RAM_dataWrite=>bb.ram_wdata, SS_RAM_Adr=>bb.ram_adr, SS_RAM_request=>bb.ram_req, SS_RAM_rnw=>bb.ram_rnw,
         SS_RAM_dataRead=>ramqb, SS_RAM_done=>ramdb);
 
@@ -897,6 +901,7 @@ begin
                             wr2(16#1A4#, h16(address + rnd(3))); data(6) := '0'; wr2(16#1AA#, data); data(6) := '1';
                         end if;
                         wr2(16#1AA#, data);
+                        if DMA_ACT = 1 then dma_on <= '1'; end if;
                         for burst in 1 to 1 + rnd(3) loop
                             wait_dmareq(ok);
                             if ok then
@@ -911,10 +916,12 @@ begin
                             idle(rnd(300));
                         end loop;
                         wait_dmareq(ok);     -- FIFO drained
+                        dma_on <= '0';
                         wr2(16#1AA#, cnt_shadow);
                     when 13 | 14 =>  -- DMA read (one in three from the capture buffers)
                         if rnd(3) = 0 then wr2(16#1A6#, h16(rnd(16#200#))); else wr2(16#1A6#, h16(16#200# + rnd(16#9000#))); end if;
                         data := cnt_shadow; data(5 downto 4) := "11"; wr2(16#1AA#, data);
+                        if DMA_ACT = 1 then dma_on <= '1'; end if;
                         for burst in 1 to 1 + rnd(3) loop
                             wait_dmareq(ok);
                             if ok then
@@ -929,6 +936,7 @@ begin
                             end if;
                             idle(rnd(300));
                         end loop;
+                        dma_on <= '0';
                         wr2(16#1AA#, cnt_shadow);
                     when others => null;
                 end case;

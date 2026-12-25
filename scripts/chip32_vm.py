@@ -100,6 +100,10 @@ class Chip32:
             out = r[x] << (y+1); self.carry = out > 0xffffffff
             self.set(x, out); self.zero = r[x] == 0
             return
+        if op == 0x25:                                         # lsr Rx,#n (encoded like asl: n-1)
+            out = r[x] >> (y+1); self.carry = bool(r[x] >> y & 1)
+            self.set(x, out); self.zero = r[x] == 0
+            return
         if op == 0x39:                                         # test Rx,Ry
             a, b = r[x] & 0x1fff, r[y] & 0x1fff
             while True:

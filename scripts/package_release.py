@@ -29,6 +29,7 @@ PLUGIN = f'https://github.com/{AUTHOR}/openfpga-PlayStation-plugin'
 PAGES = f'https://{AUTHOR.lower()}.github.io/openfpga-PlayStation/'
 SOURCE_AUTHORS = ('GuardianSoul', AUTHOR)   # authors of workspace packages, older and current
 PLATFORM = 'playstation'
+CHEATS_SYSTEM = Path('Assets/cheats/common/playstation.system')   # the console file a cheat-reader bitstream needs
 # A placeholder in the game list: the core only lists .json game files, and
 # users who copy .cue/.bin files without making them see no games at all.
 # Its missing cue's name is the instruction. make_pocket_instances.py and the
@@ -46,7 +47,7 @@ LICENSES = (                       # (source, name in the core's licenses folder
     # are workspace-only and must not be in a GPL-2.0 release bitstream.
 )
 # One line per paragraph: the Pocket wraps info.txt itself.
-INFO = """PlayStation core for Analogue Pocket by {author}, based on the MiSTer PSX core.
+INFO = """A PlayStation core for the Analogue Pocket by {author}, based on the MiSTer PSX core. Supports save states and Analogizer.
 
 You need your own BIOS (for example Assets/playstation/common/scph5501.bin) and games. Put each game in its own folder in Assets/playstation/common.
 
@@ -141,9 +142,20 @@ def main():
         build_chip32_loader.apply(core, PLATFORM, names)
 
     meta = load('core.json')
-    # APF caps core.json descriptions at 63 characters; the repo description has the full wording.
-    meta['core']['metadata'].update(platform_ids=[PLATFORM], shortname='PlayStation',
-        description='A PlayStation core for the Analogue Pocket, based on MiSTer PSX', author=AUTHOR, url=REPO,
+    # APF caps core.json descriptions at 63 characters; info.txt opens with the repo description's full wording.
+    # analogizer.bin (package_analogizer.AZ_FILE_SLOT) is read through platform index 1, "analogizer"; the core's own
+    # platform stays first (menu, saves, game files)
+    shared = ['analogizer'] if any(s.get('filename') == 'analogizer.bin' for s in load('data.json')['data']['data_slots']) else []
+    # A cheat-reader bitstream (package_analogizer.py --cheats-system): "cheats" stays last in platform_ids and the
+    # console file Assets/cheats/common/playstation.system comes over byte for byte. Nothing else from Assets/cheats
+    # (no PlayStation.bin, no .cht lists): those are the player's own and an update must not overwrite them.
+    cheats = 'cheats' in meta['core']['metadata'].get('platform_ids', [])
+    kit_cheats = sorted(p.relative_to(package/'SD') for p in (package/'SD/Assets/cheats').rglob('*') if p.is_file()) \
+        if (package/'SD/Assets/cheats').is_dir() else []
+    if kit_cheats != ([CHEATS_SYSTEM] if cheats else []):
+        parser.error(f'cheats: platform_ids {"has" if cheats else "lacks"} "cheats", the package carries {[str(p) for p in kit_cheats]}')
+    meta['core']['metadata'].update(platform_ids=[PLATFORM, *shared, *(['cheats'] if cheats else [])], shortname='PlayStation',
+        description='PlayStation core based on MiSTer PSX. Save states, Analogizer.', author=AUTHOR, url=REPO,
         version=args.version, date_release=args.date)
     write('core.json', meta)
     # Updaters read updaters.json from the core folder; "plugins" lets pupdate
@@ -190,6 +202,9 @@ def main():
         'Only when a disc has no game file yet: press Back in the game list and pick the disc\'s .cue (not a .bin, which loses CD music). '
         'It gets its own memory card and no disc swapping.\n\n'
         'See the README for details.\n')
+    if cheats:
+        (sd/CHEATS_SYSTEM).parent.mkdir(parents=True)
+        shutil.copyfile(package/'SD'/CHEATS_SYSTEM, sd/CHEATS_SYSTEM)
     games = sd/'Assets'/PLATFORM/core.name; games.mkdir(parents=True)
     (games/HELP_ENTRY).write_text(json.dumps({'instance': {'magic': 'APF_VER_1', 'data_path': '',
         'data_slots': [{'id': 100, 'filename': HELP_CUE}]}}, indent=2)+'\n')

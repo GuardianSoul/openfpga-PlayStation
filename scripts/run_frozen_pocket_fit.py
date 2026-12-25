@@ -303,6 +303,17 @@ def hold_only_miss(result):
                 and rows and all(' Hold ' in r['type'] for r in rows))
 
 
+def assemble(output, target):
+    """quartus_asm on the fitted project; the inputs must still be the fit's."""
+    from tool_paths import find_tool
+    executor_guard()
+    with (output / 'asm.log').open('w') as stream:
+        rc = subprocess.run([str(Path(find_tool('quartus_sh')).parent / 'quartus_asm'), 'apf_top'],
+                            cwd=output, stdout=stream, stderr=subprocess.STDOUT, timeout=900).returncode
+    require(load_source(output, output / 'fit-inputs.json') == target, 'Assembly source drift')
+    return rc
+
+
 def release_check(project, output):
     """release_timing on a private copy without the CPU hold SDC (the sign-off's rule); the fit
     itself is left untouched. Returns (passed, failure lines)."""
@@ -341,6 +352,44 @@ def sdc_errors(sta_rpt):
     bad = re.findall(r'^; (\S+\.sdc)\s*; Error\s*;', text, re.M)
     msg = re.search(r'^Error \(\d+\): (.*)$', text, re.M)
     return [(name, msg.group(1) if msg else 'no message') for name in bad]
+
+
+def map_sdc_script(output):
+    """quartus_sta script run after a map (post-map timing netlist, no fit): reads every SDC
+    and lists every timed cross-clock register pair (launch clock != latch clock), one
+    'report_timing -pairs_only' per ordered clock pair, into sdcchk-xfer.txt. The log holds
+    the SDC read status, and any Error from an SDC guard (e.g. pocket.sdc's november-pal-cdc
+    check) or 'Ignored filter' warning (a name that matches nothing). False paths are not
+    reported, so the list is exactly the crossings that some constraint still times."""
+    f = '[file join {%s} sdcchk-xfer.txt]' % output
+    return '\n'.join([
+        'package require ::quartus::project', 'package require ::quartus::sta', 'project_open apf_top',
+        'create_timing_netlist -post_map',
+        'if {[catch {read_sdc} err]} { puts "SDCCHK_READ_ERROR $err" } else { puts "SDCCHK_READ_DONE" }',
+        'update_timing_netlist', 'set n 0',
+        'foreach_in_collection a [get_clocks] { foreach_in_collection b [get_clocks] {',
+        '  if {[get_clock_info -name $a] eq [get_clock_info -name $b]} continue; incr n',
+        f'  if {{[catch {{report_timing -setup -from_clock $a -to_clock $b -npaths 20000 '
+        f'-pairs_only -detail summary -append -file {f}}} err]}} '
+        '{ puts "SDCCHK_XFER_ERROR [get_clock_info -name $a] -> [get_clock_info -name $b]: $err" }',
+        '} }', 'puts "SDCCHK_PAIRS $n"',
+        'puts "SDCCHK_DONE"', 'delete_timing_netlist', 'project_close -dont_export_assignments']) + '\n'
+
+
+def parse_map_sdc(output, log_text):
+    """The post-map SDC check: SDC errors, ignored filters, and the timed cross-clock pairs
+    ({launch, latch, from, to}, sorted), for compare_sdc_check.py against a baseline map."""
+    errors = list(dict.fromkeys(re.findall(r'^Error \(\d+\): (.*)$', log_text, re.M)
+                                + re.findall(r'^SDCCHK_(?:READ_ERROR|XFER_ERROR) (.*)$', log_text, re.M)))
+    ignored = sorted(set(re.findall(r'^Warning \(332174\): (Ignored filter at .*)$', log_text, re.M)))
+    rows, file = set(), Path(output) / 'sdcchk-xfer.txt'
+    for line in (file.read_text(errors='replace').splitlines() if file.is_file() else []):
+        if re.match(r'^; *-?\d', line):
+            c = [x.strip() for x in line.split(';')[1:-1]]
+            if len(c) >= 5:
+                rows.add((c[3], c[4], c[1], c[2]))
+    return dict(done='SDCCHK_DONE' in log_text, errors=errors, ignored_filters=ignored,
+                crossings=[dict(launch=a, latch=b, **{'from': f, 'to': t}) for a, b, f, t in sorted(rows)])
 
 
 def fit_verdict(initial_passed, enforced, hold_only, release_passed):
@@ -1156,6 +1205,9 @@ def run(args):
     from tool_paths import find_tool
     from run_resource_fit import fit_target
     from measure_pocket_seeds import measurement
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'release062'))
+    from tree_paths import require_own_tree
+    require_own_tree(args.source)      # a cp -a copy would map/fit the tree it came from
     target = snapshot(args.source, args.manifest, output, args.seed)
     if args.mode == 'map':
         command = [str(Path(find_tool('quartus_sh')).parent / 'quartus_map'), 'apf_top']
@@ -1174,15 +1226,42 @@ def run(args):
             with (output / 'vqm.log').open('w') as stream:
                 vqm_rc = subprocess.run(command, cwd=output, stdout=stream, stderr=subprocess.STDOUT,
                                         timeout=1800).returncode
+        # Post-map SDC check (2026-12-22: m3l's fit was lost to a pocket.sdc guard error after a step moved
+        # isPal, and k7c's to an unconstrained new crossing; a map alone reads no SDC). An SDC error fails
+        # the map, so the pre-queue gate (map SUCCESS) refuses the fit; ignored filters and the cross-clock
+        # list are compared against a baseline map by scripts/release062/compare_sdc_check.py.
+        sdc_check = None
+        if rc == 0:
+            script = output / 'map-sdc-check.tcl'
+            script.write_text(map_sdc_script(output))
+            executor_guard()
+            with (output / 'map-sdc-check.log').open('w') as stream:
+                sta_rc = subprocess.run([str(Path(find_tool('quartus_sh')).parent / 'quartus_sta'), '-t', str(script)],
+                                        cwd=output, stdout=stream, stderr=subprocess.STDOUT, timeout=1800).returncode
+            sdc_check = parse_map_sdc(output, (output / 'map-sdc-check.log').read_text(errors='replace'))
+            sdc_check['exit_code'] = sta_rc
+            write_json(output / 'map-sdc-check.json', sdc_check)
+            # the job workspace is wiped by the next build, and maps are not captured to ~/probecap: keep the check
+            # where compare_sdc_check.py looks (~/probecap/<name>/map-sdc-check.json on the host that ran the map)
+            keep = Path.home() / 'probecap' / output.name
+            keep.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(output / 'map-sdc-check.json', keep / 'map-sdc-check.json')
+        sdc_ok = sdc_check is None or (sdc_check['done'] and not sdc_check['errors'] and sdc_check['exit_code'] == 0)
         write_json(output / 'frozen-fit-result.json', dict(mode='map', exit_code=rc, counts=counts, jenkins=provenance,
-                   source_inputs=target['quartus_sources'], fit_verified=False, selected=False, vqm_exit_code=vqm_rc))
+                   source_inputs=target['quartus_sources'], fit_verified=False, selected=False, vqm_exit_code=vqm_rc,
+                   sdc_check=None if sdc_check is None else dict(
+                       passed=sdc_ok, errors=sdc_check['errors'], ignored_filters=len(sdc_check['ignored_filters']),
+                       crossings=len(sdc_check['crossings']))))
         summary = (f'RESULT {output.name}: map-only rc={rc}, {counts}' + (f', vqm rc={vqm_rc}' if vqm_rc is not None else '')
+                   + ('' if sdc_check is None else
+                      f", sdc {'OK' if sdc_ok else 'FAIL ' + '; '.join(sdc_check['errors'])[:300]}"
+                      f" ({len(sdc_check['ignored_filters'])} ignored filters, {len(sdc_check['crossings'])} timed crossings)")
                    + '; no physical-fit claim')
         print(summary, flush=True)
         if args.result_file:
             args.result_file.write_text(summary + '\n')
-        return rc == 0
-    result = measurement(fit_target(Path(find_tool('quartus_sh')).parent, target, DEVICE, 2400))
+        return rc == 0 and sdc_ok
+    result = measurement(fit_target(Path(find_tool('quartus_sh')).parent, target, DEVICE, 5400))   # 2,400 s timed out h-g3p at Laptop load ~42 (2026-12-22)
     write_json(output / 'physical-result.json', result)
     timing = result.get('reported_timing', {})
     initial_passed = bool(result['measurement_valid'] and result['fit_verified'] and len(result['steps']) == 3 and
@@ -1197,12 +1276,7 @@ def run(args):
         report['audit'] = audit(output, target, output / 'audit')
         passed = report['audit']['passed']
         if passed and args.assemble:
-            executor_guard()
-            log = output / 'asm.log'
-            with log.open('w') as stream:
-                rc = subprocess.run([str(Path(find_tool('quartus_sh')).parent / 'quartus_asm'), 'apf_top'],
-                                    cwd=output, stdout=stream, stderr=subprocess.STDOUT, timeout=600).returncode
-            require(load_source(output, output / 'fit-inputs.json') == target, 'Assembly source drift')
+            rc = assemble(output, target)
             report['assembly_exit_code'] = rc
             passed = rc == 0 and (output / 'output_files/apf_top.rbf').is_file()
     else:
@@ -1240,6 +1314,29 @@ def run(args):
     report['sdc_errors'] = sdc_bad
     if sdc_bad:
         passed = False
+    # Sign-off in the fit job (Coordinator 2026-12-23: m20 waited 17 min for a second slot): a passing
+    # fit gets the sign-off's release_timing verdict (release_check above, same rule: the CPU hold SDC
+    # dropped on a private copy) and is assembled here, so release-timing.json and the rbf sit in this
+    # capture as a sign-off leaves them. The placed database is untouched by release_check; the
+    # assembler does not read SDC files. A sign-off job is still needed for extra requests (ROM
+    # updates, named paths, tails, extra_sdc, a test-only setup-miss assembly).
+    if passed and args.assemble and gate == 'release_timing':
+        rc = assemble(output, target)
+        rbf = output / 'output_files/apf_top.rbf'
+        # the fields a sign-off result carries (package_analogizer reads them)
+        report.update(assembly_exit_code=rc, signoff_in_fit=True, release_timing_exit_code=0,
+                      rbf_sha256=digest(rbf) if rbf.is_file() else None)
+        passed = rc == 0 and rbf.is_file()
+    elif passed and args.assemble and initial_passed and release_passed is None:
+        try:
+            release_passed, release_failures = release_check(output, output)
+        except Exception as error:
+            release_passed, release_failures = False, [f'release check error: {error}']
+        rbf = output / 'output_files/apf_top.rbf'
+        report.update(release_timing_passed=release_passed, release_timing_failures=release_failures,
+                      signoff_in_fit=bool(release_passed), release_timing_exit_code=0 if release_passed else 1,
+                      rbf_sha256=digest(rbf) if rbf.is_file() else None)
+        passed = bool(release_passed)
     report['passed'] = passed
     write_json(output / 'frozen-fit-result.json', report)
     capacity = (f"fits {result.get('required_LABs')} / 1848" if result['fit_verified'] else
@@ -1252,8 +1349,9 @@ def run(args):
     if m10k_shared:
         summary += f"; M10K SHARED: {len(m10k_shared)} block(s) hold two RAMs (check_m10k_sharing), FAIL"
     if gate == 'release_timing':
-        summary += (f"; retained150ps MISS (report-only: no {HOLD_GATE_MARKER} in pocket.sdc); "
-                    f"not assembled, sign-off assembles")
+        summary += (f"; retained150ps MISS (report-only: no {HOLD_GATE_MARKER} in pocket.sdc); " +
+                    ('signed off and assembled in this job' if report.get('signoff_in_fit') and passed
+                     else 'not assembled'))
     print(summary, flush=True)
     if args.result_file:
         args.result_file.write_text(summary + '\n')
