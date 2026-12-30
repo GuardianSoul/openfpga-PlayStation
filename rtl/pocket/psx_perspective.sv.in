@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Optional homography on conservative large PSX textured quads. All
+// arithmetic is fixed point. No multiplier or guest depth value needed.
+module psx_perspective(
+    input wire clk, reset, ce, clear, enable,
+    input wire load_pos, load_uv,
+    input wire [1:0] corner,
+    input wire [23:0] position,
+    input wire [15:0] texture_uv,
+    output reg busy, active,
+    input wire start_row, step,
+    input wire [9:0] first_x,
+    input wire [8:0] first_y,
+    output wire hold, use_uv,
+    output wire [7:0] u, v
+);
+    // Collect the command as the original GPU writes its vertex banks.
+    // A flat rectangle or near parallelogram needs no setup at all.
+    reg signed [13:0] sx, sy;
+    wire signed [13:0] x = {{2{position[11]}},position[11:0]};
+    wire signed [13:0] y = {{2{position[23]}},position[23:12]};
+    wire signed [13:0] next_x = sx + (corner==2'd3 ? x : -x);
+    wire signed [13:0] next_y = sy + (corner==2'd3 ? y : -y);
+    reg skewed, rect, rotated;
+    wire [7:0] tu=texture_uv[7:0],tv=texture_uv[15:8];
+    reg [7:0] u0,v0,other_u,other_v;
+    wire qualifies = enable && skewed && rect && other_u==tu && other_v==tv;
+    always @(posedge clk) if (ce) begin
+        if (load_pos) begin
+            sx <= corner==0 ? x : next_x;
+            sy <= corner==0 ? y : next_y;
+            skewed <= next_x>=16 || next_x<=-16 || next_y>=16 || next_y<=-16;
+        end
+        if (load_uv) case(corner)
+            0: begin u0<=tu;v0<=tv; end
+            1: begin
+                rotated <= tu==u0;
+                rect <= (tu==u0) ^ (tv==v0);
+                other_u <= tu;
+                other_v <= tv;
+            end
+            2: if(rotated)begin
+                rect <= rect && tv==v0;
+                other_u <= tu;
+            end else begin
+                rect <= rect && tu==u0;
+                other_v <= tv;
+            end
+            default: ;
+        endcase
+    end
+
+    // Fixed straight-line setup program with early exits. Synchronous
+    // instruction and scratch memories, one shared 32-bit integer adder.
+    localparam [4:0]
+        /*OPCODES*/;
+    (* romstyle="M10K" *) reg [15:0] code [0:511];
+    initial begin
+/*ROM*/
+    end
+    (* ramstyle="M10K, no_rw_check" *) reg [31:0] mem [0:63];
+    reg [8:0] pc;
+    reg [15:0] cmd;
+    wire [4:0] op=cmd[15:11], param=cmd[4:0];
+    wire [5:0] addr=cmd[10:5];
+    reg [31:0] acc,d;
+    reg [19:0] bits;
+    reg [4:0] n;
+    reg negative;
+    localparam [1:0] FETCH=0, READ=1, EXEC=2, LOOP=3;
+    reg [1:0] phase;
+    wire execute = ce && busy && phase==EXEC;
+    // The denominator plane replaces p0..p3 in scratch RAM. The last
+    // consumer of these inputs is LX/LY, before the first OP_OUT.
+    // Row fetch and setup can never contend for a port.
+    wire discard, advance;
+    wire [1:0] fetch;
+    wire store = execute && (op==OP_ST || (op==OP_OUT && param[4:2]==0));
+    wire [5:0] rd_addr = busy ? addr : {4'd0,fetch};
+    wire [5:0] wr_addr = busy ? addr : {3'b000,load_uv,corner};
+    wire [31:0] wr_data = busy ? acc : load_uv ? {16'd0,texture_uv} : {8'd0,position};
+    always @(posedge clk) begin
+        if(ce && phase==FETCH) cmd<=code[pc];
+        if((ce && phase==READ) || discard || advance) d<=mem[rd_addr];
+        if(ce && (store || load_pos || load_uv)) mem[wr_addr]<=wr_data;
+    end
+    wire mul = op==OP_MUL || op==OP_UMUL;
+    wire negate = op==OP_NEG || (op==OP_ABS && d[31]) || (op==OP_ORIENT && negative);
+    wire compare_op = op==OP_GE || op==OP_MIN || op==OP_MAX;
+    wire subtract = op==OP_SUB || compare_op || negate || op==OP_RECIP ||
+                    (op==OP_MUL && n==param && bits[n]);
+    wire zero_lhs = op==OP_NEG || op==OP_ABS || op==OP_ORIENT;
+    wire [31:0] lhs = zero_lhs ? 32'd0 : mul || op==OP_DOUBLE ? acc<<1 : acc;
+    wire [31:0] rhs = (mul && !bits[n]) || op==OP_DOUBLE ? 32'd0 : d;
+    wire [31:0] sum = lhs + (rhs ^ {32{subtract}}) + {31'd0,subtract};
+    wire [31:0] remainder = sum[31] ? acc : sum;
+    wire fail = (op==OP_GE && sum[31]) ||
+                (op==OP_AREA && (acc[31] || !(|acc[30:12]))) ||
+                (op==OP_XOK && ($signed(acc)<-1023 || $signed(acc)>1023)) ||
+                (op==OP_YOK && ($signed(acc)<-511 || $signed(acc)>511)) ||
+                (op==OP_UVOK && (acc<16 || acc>128));
+    always @(posedge clk) begin
+        if(reset || (ce && clear)) begin
+            busy<=0;
+            active<=0;
+            phase<=FETCH;
+            pc<=0;
+        end else if(ce) begin
+            if(load_uv && corner==3) begin
+                busy<=qualifies;
+                active<=0;
+                phase<=FETCH;
+                pc<=0;
+            end else if(busy) case(phase)
+                FETCH: phase<=READ;
+                READ: phase<=EXEC;
+                EXEC: begin
+                    phase<=FETCH;
+                    pc<=pc+1'b1;
+                    case(op)
+                        OP_LD: acc<=d;
+                        OP_LX: acc<={{20{d[11]}},d[11:0]};
+                        OP_LY: acc<={{20{d[23]}},d[23:12]};
+                        OP_LOW: acc<={24'd0,d[7:0]};
+                        OP_HIGH: acc<={24'd0,d[15:8]};
+                        OP_ADD,OP_SUB,OP_NEG,OP_ABS,OP_ORIENT,OP_DOUBLE: acc<=sum;
+                        OP_MIN: if(!sum[31]) acc<=d;
+                        OP_MAX: if(sum[31]) acc<=d;
+                        OP_SIGN: negative<=acc[31];
+                        OP_SHR: acc<=param[0] ? {acc[31],acc[31:1]} :
+                                   {{7{acc[31]}},acc[31:7]} + {31'd0,acc[6]};
+                        OP_MUL,OP_UMUL: begin
+                            bits<=acc[19:0]; acc<=0; n<=param; phase<=LOOP;
+                        end
+                        OP_RECIP: begin
+                            bits<=0;acc<=4096;n<=16;phase<=LOOP;
+                        end
+                        OP_LDQ: acc<={12'd0,bits};
+                        OP_ACCEPT: begin busy<=0;active<=1;end
+                        default: ;
+                    endcase
+                    if(fail)busy<=0;
+                end
+                LOOP: begin
+                    n<=n-1'b1;
+                    if(op==OP_RECIP)begin
+                        bits<={bits[18:0],!sum[31]};
+                        acc<=remainder<<1;
+                    end else acc<=sum;
+                    if(n==0)phase<=FETCH;
+                end
+            endcase
+        end
+    end
+
+    // Evaluate all three planes at a row origin by ten shifts/adds,
+    // then one enabled add per pixel. Only the prefetch pipe is held
+    // by a stalled texture lookup. Start a fresh pipe on every new row.
+    wire valid, ok;
+    assign advance = ce && active && (!valid || step);
+    reg [3:0] left;
+    reg [8:0] xi,yi;
+    reg sending;
+    assign discard = reset || (ce && (clear || start_row));
+    // Registered coefficient reads use two M10Ks and the scratch RAM.
+    // Present the first address with start_row, the next with each
+    // accepted step. A held row stalls the address and data together.
+    // Index 0 means zero during the shifts and the intercept afterwards.
+    assign fetch = discard ? {1'b0,first_x[9]} :
+                       left==0 ? 2'b01 : left==1 ? 2'b00 : {yi[8],xi[8]};
+    reg zero_term;
+    wire [31:0] plane [0:2];
+    always @(posedge clk) begin
+        if(discard || advance) zero_term<=fetch==0 && (discard || left>1);
+        if(discard)begin
+            left<=10;xi<=first_x[8:0];yi<=first_y;sending<=0;
+        end else if(advance)begin
+            if(left!=0)left<=left-1'b1;
+            else sending<=1;
+            xi<=xi<<1;yi<=yi<<1;
+        end
+    end
+    genvar p;
+    generate for(p=0;p<3;p=p+1)begin: planes
+        reg [31:0] value;
+        wire [31:0] data;
+        if(p==0)begin: shared_plane
+            assign data=d;
+        end else begin: uv_plane
+            (* ramstyle="M10K, no_rw_check" *) reg [31:0] coeff [0:3];
+            reg [31:0] q;
+            always @(posedge clk)begin
+                if(execute && op==OP_OUT && param[4:2]==p)coeff[param[1:0]]<=acc;
+                if(discard || advance)q<=coeff[fetch];
+            end
+            assign data=q;
+        end
+        wire [31:0] term = zero_term ? 32'd0 : data;
+        wire [31:0] base = left==10 ? 32'd0 : left!=0 ? value<<1 : value;
+        always @(posedge clk)begin
+            if(advance)value<=base+term;
+        end
+        assign plane[p]=value;
+    end endgenerate
+    wire safe = plane[0][31:23]==0 && !plane[1][31] && !plane[2][31];
+    psx_uv_ratio divide(.clk(clk),.reset(discard),.ce(advance),
+        .in_valid(sending),.nu(plane[1][30:3]),.nv(plane[2][30:3]),
+        .w(safe ? plane[0][22:3] : 20'd0),
+        .out_valid(valid),.out_ok(ok),.u(u),.v(v));
+    assign hold = active && !valid;
+    assign use_uv = active && ok;
+endmodule

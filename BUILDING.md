@@ -56,6 +56,63 @@ Generating the Quartus project takes several `prepare_*.py` runs with many
 options, and is not yet a single command from a fresh checkout. To rebuild a
 released core exactly, use its source archive (see above).
 
+## Optional GPU project for v0.6.5
+
+Extract the [v0.6.5](https://github.com/GuardianSoul/openfpga-PlayStation/releases/tag/v0.6.5)
+source archive to `source/` (containing `project/` and `repo/`) and the SD
+package to `stock/`. From this checkout use a fresh output directory.
+
+```bash
+python3 -B scripts/prepare_pocket_gpu_options.py source build/gpu \
+    --interact stock/Cores/GuardianSoul.PlayStation/interact.json \
+    --extra-hold --perspective
+sim/pocket/gpu_options/run.sh build/gpu
+sim/pocket/gpu_options/run_format.sh build/gpu source/project
+```
+
+The first test compares the scaler, checks the optional projective mapper
+against a floating-point reference and sends synthetic GP0 and GP1 packets
+to the prepared GPU. It models RAM, DSP operations and texture reads. The
+second test compares the display output and format tags with stock.
+Use Icarus 12, GHDL 6, Verilator 5 and a C++17 compiler. No BIOS or disc
+image is required.
+
+Compile `build/gpu/project/apf_top.qpf` with Quartus. Pair the bitstream
+with `build/gpu/interact.json`. The default is seed 5 with one worker.
+`--extra-hold` adds 80 ps to the CPU hold requirements. Check full timing
+and run `quartus_sta -t /absolute/path/to/scripts/audit_pocket_gpu_options.tcl`
+from `project/` in a copy of the routed build for the control crossings.
+
+### Picture settings
+
+ID 60 at `0x50000050` retains **Off** (0) and **Original** (1, default).
+**Smooth** (3) keeps GPU dithering and averages neighboring output samples
+when each RGB555 channel differs by at most one step. It bypasses 24-bit
+display, high-resolution interlaced fields, blanking and overlays.
+Smoothing can soften fine details and leaves VRAM unchanged.
+
+`--perspective` includes an experimental mapper and adds **+ Quad perspective**
+to each of those choices (4, 5, 7). Try **Original + Quad perspective**
+on a large tiled floor. The mapper derives a single projective UV transform
+for both triangles of eligible screen-space quads with rectangular UVs.
+It assumes a planar parallelogram and uses fixed-point arithmetic. Triangles,
+small or irregular quads and failed geometry checks keep affine mapping.
+The setting is sampled on the last UV write. Screen coordinates, coverage
+and draw order stay unchanged. No subpixel positions or shared scene
+depth are recovered. Nonplanar surfaces and UI can match the heuristic.
+Switch back to **Original** for popping, stretching or slower rendering.
+Omit `--perspective` to exclude the mapper and its menu choices from the fit.
+
+### Polygon engine
+
+Both builds skip invisible scanline work in Turbo mode, retaining the
+destination read origin for masked or blended draws. A textured polygon
+can extend its 1,048,575-clock timeout only if a textured pixel was issued
+in that interval, up to four intervals total. GPU reset drops pending
+polygon strobes and stale pipeline validity. Command-buffer reset allows
+in-flight pixels to drain once. The fast-forward mark shares repeated
+lookup words to reduce logic use.
+
 ## Repository layout
 
 | Path | Contents |
