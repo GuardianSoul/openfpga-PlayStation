@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-2.0-only
+module handshake (
+    input wire clk2x,clk1x,clk2xindex,ce,reset,paceon,notexture,
+    input wire [1:0] texturefilter,
+    input wire [3:0] bus_addr,
+    input wire [31:0] bus_datawrite,
+    input wire bus_write,vram_dout_ready,vram_busy,
+    output wire vram_rd,vram_we,errorpoly,errorgpu,errorfifo,bus_stall,
+    output wire [7:0] vram_burstcnt,
+    output wire fifo_valid, fifo_empty, fifo_wr, idle, busy, active, hold, step, use_uv,
+    output wire cmd_reset,soft_reset,aborted,poly_done,pipe_new,pipe_stall,pipe_busy,mode_new,
+    output wire [13:0] mode,
+    output wire [31:0] fifo_data,
+    output wire [31:0] status,
+    output wire [9:0] x,
+    output wire [8:0] y,
+    output wire [7:0] u,v,
+    output wire [5:0] state,
+    output wire [8:0] pc,
+    output wire [1:0] phase,
+    output wire [2:0] stage_valid,
+    output wire new_uv,
+    output wire [1:0] corner,
+    output wire [10:0] req_words,
+    output wire [9:0] req_x,
+    output wire [7:0] generation,tag_addr,clear_addr,
+    output wire pal8,pal_fetched,
+    output wire pixel,pipe_texture,poly_palette,palette_request,saved_valid,stall_prev,pipeline_req,
+    output wire [19:0] pixel_addr,
+    output wire [15:0] pixel_color,
+    output wire [1:0] wd_extra,
+    output wire wd_sat
+);
+    gpu gpu (
+/*ports*/
+    );
+    assign wd_extra=gpu.igpu_poly.wdextra;
+    assign wd_sat=gpu.igpu_poly.wdsat;
+    assign fifo_valid=gpu.fifoin_valid;
+    assign fifo_empty=gpu.fifoin_empty;
+    assign fifo_wr=gpu.fifoin_wr;
+    assign idle=gpu.proc_idle;
+`ifdef POCKET_UV
+    assign busy=gpu.igpu_poly.quad_busy;
+    assign active=gpu.igpu_poly.homography.active;
+    assign hold=gpu.igpu_poly.quad_hold;
+    assign step=gpu.igpu_poly.quad_step;
+    assign use_uv=gpu.igpu_poly.quad_use;
+    assign pc=gpu.igpu_poly.homography.pc;
+    assign phase=gpu.igpu_poly.homography.phase;
+`else
+    assign {busy,active,hold,step,use_uv,pc,phase}='0;
+`endif
+    assign cmd_reset=gpu.igpu_poly.reset;
+    assign aborted=gpu.drawabort;
+    assign soft_reset=gpu.softreset;
+    assign poly_done=gpu.poly_done;
+    assign pipe_new=gpu.poly_pipeline_new;
+    assign pipe_stall=gpu.pipeline_stall;
+    assign pipe_busy=gpu.pipeline_busy;
+    assign mode_new=gpu.poly_drawmodenew;
+    assign mode=gpu.drawmode;
+    assign fifo_data=gpu.fifoin_dout;
+    assign status=gpu.gpustat;
+    assign x=gpu.poly_pipeline_x;
+    assign y=gpu.poly_pipeline_y;
+    assign u=gpu.poly_pipeline_u;
+    assign v=gpu.poly_pipeline_v;
+    assign state=gpu.igpu_poly.state;
+    assign stage_valid={gpu.igpu_pixelpipeline.stage2_valid,gpu.igpu_pixelpipeline.stage1_valid,gpu.igpu_pixelpipeline.stage0_valid};
+    assign new_uv=gpu.igpu_poly.vertexwriteuv;
+    assign corner=gpu.igpu_poly.vertexwrite;
+    assign pipe_texture=gpu.poly_pipeline_texture;
+    assign req_words=gpu.igpu_pixelpipeline.reqvramsize;
+    assign req_x=gpu.igpu_pixelpipeline.reqvramxpos;
+    assign generation=gpu.igpu_pixelpipeline.taggeneration;
+    assign tag_addr=gpu.igpu_pixelpipeline.tag_address_a;
+    assign clear_addr=gpu.igpu_pixelpipeline.clearaddress;
+    assign pal8=gpu.igpu_pixelpipeline.palette8bit;
+    assign pal_fetched=gpu.igpu_pixelpipeline.textpalfetched;
+    assign poly_palette=gpu.poly_textpalnew;
+    assign palette_request=gpu.igpu_pixelpipeline.textpalreq;
+    assign saved_valid=gpu.igpu_pixelpipeline.stages_valid;
+    assign stall_prev=gpu.igpu_pixelpipeline.pipeline_stall_1;
+    assign pipeline_req=gpu.pipeline_reqvramraw;
+    assign pixel=gpu.pixelwrite;
+    assign pixel_addr=gpu.pixeladdr;
+    assign pixel_color=gpu.pixelcolor;
+endmodule
