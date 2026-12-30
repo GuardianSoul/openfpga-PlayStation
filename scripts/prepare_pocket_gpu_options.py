@@ -326,9 +326,9 @@ def menu(document, perspective):
         dither['options'] += [
             dict(value=v, name=n)
             for v, n in [
-                (4, 'Off + Quad perspective'),
-                (5, 'Original + Quad perspective'),
-                (7, 'Smooth + Quad perspective'),
+                (4, 'Off + Perspective'),
+                (5, 'Original + Perspective'),
+                (7, 'Smooth + Perspective'),
             ]
         ]
     return document

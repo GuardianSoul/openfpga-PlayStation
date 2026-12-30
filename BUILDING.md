@@ -93,8 +93,8 @@ when each RGB555 channel differs by at most one step. It bypasses 24-bit
 display, high-resolution interlaced fields, blanking and overlays.
 Smoothing can soften fine details and leaves VRAM unchanged.
 
-`--perspective` includes an experimental mapper and adds **+ Quad perspective**
-to each of those choices (4, 5, 7). Try **Original + Quad perspective**
+`--perspective` includes an experimental mapper and adds **+ Perspective**
+to each of those choices (4, 5, 7). Try **Original + Perspective**
 on a large tiled floor. The mapper derives a single projective UV transform
 for both triangles of eligible screen-space quads with rectangular UVs.
 It assumes a planar parallelogram and uses fixed-point arithmetic. Triangles,

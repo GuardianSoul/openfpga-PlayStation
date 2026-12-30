@@ -61,13 +61,14 @@ class PocketGPUOptions(unittest.TestCase):
                 expected = deepcopy(document)
                 choices = base.copy()
                 if perspective:
-                    choices.extend((value + 4, name + ' + Quad perspective') for value, name in base)
+                    choices.extend((value + 4, name + ' + Perspective') for value, name in base)
                 expected['interact']['variables'][7] = {
                     'id': 60, 'address': '0x50000050', 'type': 'list', 'persist': True,
                     'name': 'Dithering / Perspective' if perspective else 'Dithering',
                     'defaultval': 1, 'options': [{'value': v, 'name': n} for v, n in choices],
                 }
                 self.assertEqual(gpu.menu(document, perspective), expected)
+                self.assertTrue(all(len(name) <= 23 for _, name in choices))
 
     def test_rejects_changed_menu_layout_or_encoding(self):
         for change in ({'id': 0}, {'id': 61}, {'address': '0x50000054'}, {'type': 'list'},
