@@ -263,6 +263,7 @@ struct Test {
     // Exercise every enabled edge of the overlapped instruction stream,
     // including scratch collisions, multi-cycle operations and ACCEPT.
     void interrupt_setup() {
+        s = Summary{};
         Quad q = {Point{80, 0, 10, 12}, Point{240, 0, 106, 12}, Point{0, 240, 10, 108},
                   Point{320, 240, 106, 108}};
         Quad next = q;
@@ -281,8 +282,11 @@ struct Test {
             CHECK(wait() == cycles && d.active);
             row(next, 120, 160);
         }
-        CHECK(!s.escaped && !s.unusable && s.probes > cycles);
-        cout << "PASS setup clear and restart at " << cycles + 1 << " offsets\n";
+        // The right edge at y=120 is x=280. Probe x=160..280 inclusive.
+        CHECK(!s.escaped && !s.unusable && s.draws == cycles + 1);
+        CHECK(s.probes == 121 * (cycles + 1));
+        cout << "PASS setup clear and restart at " << cycles + 1 << " offsets, " << s.probes
+             << " pixels\n";
     }
     void synthetic() {
         exercise = true;
