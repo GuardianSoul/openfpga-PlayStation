@@ -84,6 +84,13 @@ four active-low hex button words. For analog pads append four hex
 32-bit stick words (low byte first axis, `80808080` centered).
 Both files may be gzip-compressed with a `.gz` suffix.
 
+Run `python3 -B scripts/run_pocket_multitap.py build/tap --card-switch`
+for the longer memory card tests. They vary controller layout and P3/P4
+attachment during a sector write, abort a partial write, check a complete
+readback and switch ports during the card ACK delay. Each of the four tap
+routes runs twice. This exercises the serial and memory interfaces using
+synthetic data. It does not test persistence on an SD card.
+
 ## Make a release
 
 The scripts in `scripts/` generate the Quartus project (`prepare_full_pocket.py`,

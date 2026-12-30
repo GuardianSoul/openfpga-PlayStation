@@ -29,7 +29,7 @@ def check_menu(path):
     print('PASS menu, 16 entries', flush=True)
 
 
-def run(build, work, replays):
+def run(build, work, replays, card_switch=False):
     p = build / 'project'
     rtl = build / 'repo' / 'rtl' / 'pocket'
     r = build / 'repo' / 'references' / 'PSX_MiSTer' / 'rtl'
@@ -50,19 +50,20 @@ def run(build, work, replays):
         execute('iverilog', '-g2012', '-s', bench, '-o', bench + '.vvp', *sources, BENCH / (bench + '.sv'))
         execute('vvp', bench + '.vvp', match=match)
 
-    systemverilog(
-        'tb_pocket_tap_inputs',
-        p / 'psx_pocket_tap_inputs.sv',
-        rtl / 'psx_pocket_analog.sv',
-        match='PASS APF tap inputs',
-    )
-    systemverilog(
-        'tb_pocket_tap_inputs_ds',
-        p / 'psx_pocket_tap_inputs.sv',
-        p / 'psx_pocket_tap_inputs_ds.sv',
-        rtl / 'psx_pocket_analog.sv',
-        match='PASS APF analog tap inputs',
-    )
+    if not card_switch:
+        systemverilog(
+            'tb_pocket_tap_inputs',
+            p / 'psx_pocket_tap_inputs.sv',
+            rtl / 'psx_pocket_analog.sv',
+            match='PASS APF tap inputs',
+        )
+        systemverilog(
+            'tb_pocket_tap_inputs_ds',
+            p / 'psx_pocket_tap_inputs.sv',
+            p / 'psx_pocket_tap_inputs_ds.sv',
+            rtl / 'psx_pocket_analog.sv',
+            match='PASS APF analog tap inputs',
+        )
     opts = ('--std=08', '-frelaxed')
     execute('ghdl', '-a', *opts, '--work=altera_mf', ROOT / 'sim/reference/altera_mf_altsyncram_model.vhd')
     execute(
@@ -79,6 +80,25 @@ def run(build, work, replays):
         BENCH / 'tb_pocket_tap.vhd',
         BENCH / 'tb_pocket_tap_sio.vhd',
     )
+    if card_switch:
+        execute('ghdl', '-a', *opts, BENCH / 'tb_pocket_tap_card.vhd')
+        # These are the internal routes, including the analog bit, not menu indices.
+        for edges, label, totals in (
+            (True, 'edge layout', (31, 27, 31, 27)),
+            (False, 'layout', (416, 413, 428, 425)),
+        ):
+            for route, count in zip((1, 2, 5, 6), totals):
+                execute(
+                    'ghdl',
+                    '-r',
+                    *opts,
+                    'tb_pocket_tap_card',
+                    f'-gLAYOUT={route}',
+                    f'-gEDGES_ONLY={str(edges).lower()}',
+                    '--ieee-asserts=disable-at-0',
+                    match=f'PASS {label} {route} bytes {count}',
+                )
+        return
 
     def replay(mode, port, trace, pads):
         if mode not in ('digital', 'analog') or port not in ('1', '2'):
@@ -135,7 +155,13 @@ def main():
     parser.add_argument(
         'prepared', type=Path, help='output of prepare_pocket_multitap.py containing project/ and repo/'
     )
-    parser.add_argument(
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument(
+        '--card-switch',
+        action='store_true',
+        help='run only the longer layout-switch and memory card tests',
+    )
+    suite.add_argument(
         '--replay',
         nargs=4,
         action='append',
@@ -145,7 +171,7 @@ def main():
     )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='pocket-tap-') as tmp:
-        run(args.prepared.resolve(), Path(tmp), args.replay)
+        run(args.prepared.resolve(), Path(tmp), args.replay, args.card_switch)
     print('PASS prepared project')
 
 
