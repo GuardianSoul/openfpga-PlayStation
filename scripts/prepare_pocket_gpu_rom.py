@@ -40,114 +40,147 @@ def assemble(template):
         emit('SHR')
         save(a)
 
-    def offset(x, y, dx, delta):
-        seq('LD ' + x, 'SUB ' + y, 'ST ' + dx, delta)
-
     def screen():
-        # The two UV axes are checked exactly in the streaming front end.
-        for uv, i in [('u', 'LOW'), ('v', 'HIGH')]:
-            for j in [0, 3, 1, 2]:
-                seq(i + ' t' + str(j), 'ST tmp')
-                if j == 0:
-                    save(uv)
-                else:
-                    seq('SUB ' + uv, 'ST tmp')
-                    if j == 3:
-                        seq('ABS tmp', 'UVOK')
-                    else:
-                        save(uv + str(j))
-        for j in range(4):
-            seq(f'LX p{j}', f'ST x{j}', f'LY p{j}', f'ST y{j}')
-        # Pair vectors a=P1-P0, b=P2-P0, e=P3-P1, f=P3-P2.
-        for n, i, j in [('a', 1, 0), ('b', 2, 0), ('e', 3, 1), ('f', 3, 2), ('g', 3, 0), ('h', 2, 1)]:
-            for dim in 'xy':
-                offset(dim + str(i), dim + str(j), dim + n, dim.upper() + 'OK')
-        # Positive homogeneous camera depth is proportional to the opposite minor.
-        for n, i, j in [('3', 'a', 'b'), ('1', 'f', 'b'), ('2', 'a', 'e'), ('0', 'f', 'e')]:
-            mul('x' + j, 'y' + i)
+        # Reject on the two diagonal UV spans before decoding the other UVs.
+        for uv, get in [('u', 'LOW'), ('v', 'HIGH')]:
+            seq(get + ' t0', 'ST ' + uv, get + ' t3', 'SUB ' + uv, 'ST tmp', 'ABS tmp', 'UVOK')
+
+        # a=P1-P0, b=P2-P0, g=P3-P0. Retain signed dx and dy only
+        # after checking their 11-bit and 10-bit bounds, respectively.
+        def delta(axis, k, n):
+            seq(
+                'L' + axis.upper() + ' p' + str(k),
+                'SUB ' + axis + '0',
+                axis.upper() + 'OK',
+                'ST ' + axis + n,
+            )
+
+        for dim in 'xy':
+            seq('L' + dim.upper() + ' p0', 'ST ' + dim + '0')
+            delta(dim, 2, 'b')
+            delta(dim, 1, 'a')
+
+        def minor(i, j, n):
+            # First factor is the already checked y_i in the accumulator.
+            emit('MUL', 'x' + j, 9)
             save('tmp')
-            mul('x' + i, 'y' + j)
+            mul('y' + j, 'x' + i, 10)
             seq('SUB tmp', 'ST tmp')
             if n == '3':
                 emit('SIGN')
             seq('ORIENT tmp', 'AREA', 'ST z' + n)
-            if n == '3':
-                seq('ST min', 'ST max')
-            else:
-                seq('MIN min', 'ST min', 'LD z' + n, 'MAX max', 'ST max')
+
+        minor('a', 'b', '3')
+        for dim in 'xy':
+            delta(dim, 3, 'g')
+        minor('g', 'b', '1')
+        load('ya')
+        minor('a', 'g', '2')
+        # cross(g-b,g-a) = cross(g,b) + cross(a,g) - cross(a,b).
+        seq('ADD z1', 'SUB z3', 'AREA', 'ST z0')
         seq(
-            'LD min',
+            'MAX z1',
+            'MAX z2',
+            'MAX z3',
+            'ST max',
+            'LD z0',
+            'MIN z1',
+            'MIN z2',
+            'MIN z3',
+            'ST min',
             'DOUBLE',
             'GE max',
             'DOUBLE',
+            'ST m4',
             'ADD min',
             'ST tmp',
             'LD max',
             'DOUBLE',
             'DOUBLE',
             'GE tmp',
-            'LD min',
-            'DOUBLE',
-            'DOUBLE',
+            'LD m4',
             'DOUBLE',
             'ST bound',
         )
-        for n in 'abefgh':
-            mul('x' + n, 'x' + n)
-            save('tmp')
-            mul('y' + n, 'y' + n)
-            seq('ADD tmp', 'ST length', 'LD bound', 'GE length')
+
+        # h is the other diagonal. Its y component is reversed so that
+        # both denominator gradients can use ADD and SUB in the same order.
+        def distance(n, dx='', dy='', update=False, check=True):
+            for axis, pair, width in [('x', dx, 11), ('y', dy, 10)]:
+                if pair:
+                    seq(
+                        'LD ' + axis + pair[0],
+                        'SUB ' + axis + pair[1],
+                        axis.upper() + 'OK',
+                        'ST ' + axis + n,
+                    )
+                else:
+                    load(axis + n)
+                emit('MUL', axis + n, width - 1)
+                if axis == 'x':
+                    save('tmp')
+            emit('ADD', 'tmp')
+            if update:
+                emit('MAX', 'length')
+            save('length')
+            if check:
+                seq('LD bound', 'GE length')
+
+        distance('h', 'ba', 'ab')
+        distance('g')
+        # The maximum of all four remaining squared lengths must fit the same bound.
+        distance('a', check=False)
+        distance('b', update=True, check=False)
+        distance('e', 'ga', 'ga', update=True, check=False)
+        distance('f', 'gb', 'gb', update=True)
 
     def planes():
-        # Ri=sign(det012)*floor(2^28/zi), i=0,1,2. Use a common
-        # surface for both triangles including the second triangle's far corner.
+        # 4096 <= z implies floor(2^28/z) <= 65536. The unsigned
+        # reciprocal fits 17 bits, including the equality case.
         for n in '012':
             seq('RECIP z' + n, 'LDQ', 'ST tmp')
             if n == '0':
-                mul('z3', 'tmp', 20, False)
+                emit('UMUL', 'z3', 16)
                 scaled('d0')
+                seq('SHR d0 1', 'ST half0')
             seq('ORIENT tmp', 'ST w' + n)
-            if n != '0':
-                seq('SUB w0', 'ST k' + n)
-        # At P0 the denominator is D0. Cross(P-P0,b) and cross(a,P-P0)
-        # give integer affine barycentric numerators, zero at the origin.
-        for axis, other, i, j in [('x', 'y', 'b', 'a'), ('y', 'x', 'a', 'b')]:
 
-            def axis_index(r):
-                return '1' if r == 'b' else '2'
-
-            mul(other + j, 'k' + axis_index(j))
-            save('tmp')
-            mul(other + i, 'k' + axis_index(i))
-            emit('SUB', 'tmp')
+        # Share the unrounded products between the D and UV gradients.
+        # Dx = by*w1 - ay*w2 + (ay-by)*w0
+        # Dy = ax*w2 - bx*w1 + (bx-ax)*w0
+        for axis, other, width, plus, minus in [('x', 'y', 10, '1', '2'), ('y', 'x', 11, '2', '1')]:
+            mul(other + 'b', 'w1', width)
+            save('s' + axis + '1')
+            mul(other + 'a', 'w2', width)
+            save('s' + axis + '2')
+            mul(other + 'h', 'w0', width)
+            seq('ADD s' + axis + plus, 'SUB s' + axis + minus)
             scaled('d' + axis)
-            mul(other + i, 'w' + axis_index(i))
-            save('s' + axis + axis_index(i))
-            # Store in dedicated registers. Do not overwrite the input positions.
-            mul(other + j, 'w' + axis_index(j))
-            seq('ST tmp', 'NEG tmp')
-            save('s' + axis + axis_index(j))
-        for uv in ['u', 'v']:
-            for axis in '0xy':
-                if axis != '0':
-                    mul(uv + '1', 's' + axis + '1', 9)
-                    save('tmp')
-                    mul(uv + '2', 's' + axis + '2', 9)
-                    emit('ADD', 'tmp')
-                    scaled('frac')
-                # Store (u+0.5)*D and (v+0.5)*D to implement nearest sampling.
+            seq('SHR d0 1', 'ST half' + axis)
+        for uv, get in [('u', 'LOW'), ('v', 'HIGH')]:
+            for axis, plus, minus in [('x', '1', '2'), ('y', '2', '1')]:
+                for j in [minus, plus]:
+                    seq(get + ' t' + j, 'SUB ' + uv)
+                    emit('MUL', 's' + axis + j, 8)
+                    if j == minus:
+                        save('tmp')
+                emit('SUB', 'tmp')
+                scaled('frac')
                 mul(uv, 'd' + axis, 8, False)
-                save('tmp')
-                seq('LD d' + axis, 'SHR d0 1', 'ADD tmp')
-                if axis != '0':
-                    emit('ADD', 'frac')
-                save(uv + axis)
+                seq('ADD half' + axis, 'ADD frac', 'ST ' + uv + axis)
+
         for c, n in enumerate('duv'):
-            # Absolute screen-coordinate intercept. All wrapping is modulo 2^32.
-            mul('x0', n + 'x')
+            # The translated origin is a signed 12-bit input. Products and
+            # sums wrap at 32 bits just as they do in the original program.
+            mul('x0', n + 'x', 12)
             save('tmp')
-            mul('y0', n + 'y')
-            seq('ADD tmp', 'ST tmp', 'LD ' + n + '0', 'SUB tmp')
+            mul('y0', n + 'y', 12)
+            seq('ADD tmp', 'ST tmp')
+            if c:
+                mul(n, 'd0', 8, False)
+                seq('SUB tmp', 'ADD half0')
+            else:
+                seq('LD d0', 'SUB tmp')
             emit('OUT', '', 4 * c)
             load(n + 'x')
             emit('OUT', '', 4 * c + 1)
@@ -176,9 +209,7 @@ def assemble(template):
     assert used == set(range(4))
     assert len(prog) <= 512 and len(ops) <= 32 and len(reg) <= 64, (len(prog), len(reg))
     opcodes = ',\n        '.join(f"OP_{op} = 5'd{i}" for i, op in enumerate(ops))
-    rom = '\n'.join(
-        f"        code[{i}] = 16'h{word:04x}; // {desc}" for i, (word, desc) in enumerate(prog)
-    )
+    rom = '\n'.join(f"        code[{i}] = 16'h{word:04x}; // {desc}" for i, (word, desc) in enumerate(prog))
 
     if template.count('/*OPCODES*/') != 1 or template.count('/*ROM*/') != 1:
         raise ValueError('Unexpected projective mapper template')

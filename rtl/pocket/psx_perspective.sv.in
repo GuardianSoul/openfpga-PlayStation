@@ -60,7 +60,10 @@ module psx_perspective(
     end
     (* ramstyle="M10K, no_rw_check" *) reg [31:0] mem [0:63];
     reg [8:0] pc;
-    reg [15:0] cmd;
+    // One synchronous instruction read ahead of execution. An operation
+    // can retire at each enabled edge while the two RAMs fetch its
+    // successors. Pause for multiply, reciprocal or a read-after-write.
+    reg [15:0] lookahead, cmd;
     wire [4:0] op=cmd[15:11], param=cmd[4:0];
     wire [5:0] addr=cmd[10:5];
     reg [31:0] acc,d;
@@ -75,13 +78,18 @@ module psx_perspective(
     // Row fetch and setup can never contend for a port.
     wire discard, advance;
     wire [1:0] fetch;
-    wire store = execute && (op==OP_ST || (op==OP_OUT && param[4:2]==0));
-    wire [5:0] rd_addr = busy ? addr : {4'd0,fetch};
+    wire writes_scratch = op==OP_ST || (op==OP_OUT && param[4:2]==0);
+    wire store = execute && writes_scratch;
+    wire collision = writes_scratch && addr==lookahead[10:5];
+    wire long_op = op==OP_MUL || op==OP_UMUL || op==OP_RECIP;
+    wire issue = phase==READ || (phase==EXEC && !collision && !long_op);
+    wire [5:0] rd_addr = busy ? lookahead[10:5] : {4'd0,fetch};
     wire [5:0] wr_addr = busy ? addr : {3'b000,load_uv,corner};
     wire [31:0] wr_data = busy ? acc : load_uv ? {16'd0,texture_uv} : {8'd0,position};
     always @(posedge clk) begin
-        if(ce && phase==FETCH) cmd<=code[pc];
-        if((ce && phase==READ) || discard || advance) d<=mem[rd_addr];
+        if(ce && busy && (phase==FETCH || issue)) lookahead<=code[pc];
+        if(ce && busy && issue) cmd<=lookahead;
+        if((ce && busy && issue) || discard || advance) d<=mem[rd_addr];
         if(ce && (store || load_pos || load_uv)) mem[wr_addr]<=wr_data;
     end
     wire mul = op==OP_MUL || op==OP_UMUL;
@@ -112,11 +120,14 @@ module psx_perspective(
                 phase<=FETCH;
                 pc<=0;
             end else if(busy) case(phase)
-                FETCH: phase<=READ;
-                READ: phase<=EXEC;
+                FETCH: begin phase<=READ;pc<=pc+1'b1;end
+                READ: begin phase<=EXEC;pc<=pc+1'b1;end
                 EXEC: begin
-                    phase<=FETCH;
-                    pc<=pc+1'b1;
+                    // The write still retires on a collision. The next
+                    // READ sees the committed value, even on mixed-port
+                    // RAMs with undefined read-during-write behavior.
+                    if(collision) phase<=READ;
+                    if(issue) pc<=pc+1'b1;
                     case(op)
                         OP_LD: acc<=d;
                         OP_LX: acc<={{20{d[11]}},d[11:0]};
@@ -147,7 +158,7 @@ module psx_perspective(
                         bits<={bits[18:0],!sum[31]};
                         acc<=remainder<<1;
                     end else acc<=sum;
-                    if(n==0)phase<=FETCH;
+                    if(n==0)phase<=READ;
                 end
             endcase
         end

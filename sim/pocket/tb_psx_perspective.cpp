@@ -260,6 +260,30 @@ struct Test {
                 row(q, y0 + j, x0);
         }
     }
+    // Exercise every enabled edge of the overlapped instruction stream,
+    // including scratch collisions, multi-cycle operations and ACCEPT.
+    void interrupt_setup() {
+        Quad q = {Point{80, 0, 10, 12}, Point{240, 0, 106, 12}, Point{0, 240, 10, 108},
+                  Point{320, 240, 106, 108}};
+        Quad next = q;
+        for (auto &p : next)
+            p.u = 255 - p.u;
+        constexpr int cycles = 899;
+        for (int i = 0; i <= cycles; ++i) {
+            issue(q);
+            for (int j = 0; j < i; ++j)
+                tick();
+            CHECK(d.busy == (i < cycles) && d.active == (i == cycles));
+            d.ce = 0;
+            tick();
+            CHECK(d.busy == (i < cycles) && d.active == (i == cycles));
+            issue(next); // clear on the first re-enabled edge
+            CHECK(wait() == cycles && d.active);
+            row(next, 120, 160);
+        }
+        CHECK(!s.escaped && !s.unusable && s.probes > cycles);
+        cout << "PASS setup clear and restart at " << cycles + 1 << " offsets\n";
+    }
     void synthetic() {
         exercise = true;
         Quad q = {Point{80, 0, 10, 12}, Point{240, 0, 106, 12}, Point{0, 240, 10, 108},
@@ -346,6 +370,7 @@ int main(int argc, char **argv) try {
     Verilated::commandArgs(argc, argv);
     Test test;
     test.synthetic();
+    test.interrupt_setup();
     for (int i = 1; i < argc; i++)
         test.run(argv[i]);
     return 0;

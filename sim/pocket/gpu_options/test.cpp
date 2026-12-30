@@ -308,13 +308,23 @@ void setup_abort() {
         }
         if (!projection)
             continue;
-        for (int pc : {0, 12, 74, 112, 180, 208, 250, 265, 309, 363, 388, 403, 409}) {
+        // Cancel at each CPU edge that reaches the setup engine. The PC
+        // can stay fixed across a multiply or read several words ahead.
+        for (int elapsed = 0;; elapsed += 2) {
             Test t;
             t.area();
             t.submit(quad);
-            for (int j = 0; j < 5000 && !(t.d.busy && t.d.pc == pc); ++j)
+            for (int j = 0; j < 5000 && !t.d.busy; ++j)
                 t.tick();
-            CHECK(t.d.busy && t.d.pc == pc);
+            CHECK(t.d.busy);
+            if (t.n & 1)
+                t.tick();
+            t.run(elapsed);
+            if (!t.d.busy) {
+                CHECK(elapsed >= 898 && elapsed <= 900);
+                break;
+            }
+            CHECK(elapsed < 900);
             t.gp1(cancel);
             t.run(14);
             t.area();

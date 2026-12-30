@@ -3,6 +3,8 @@
 from copy import deepcopy
 from io import StringIO
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,6 +24,21 @@ def menu_document():
 
 
 class PocketGPUOptions(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('tclsh'), 'requires tclsh')
+    def test_margin_by_stage(self):
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            scope = 'check.tcl'
+            (work / scope).write_text('puts $pocket_cpu_hold_ns\n')
+            for tool, target in [('quartus_fit', '0.16'), ('quartus_sta', '0.08'), ('quartus_map', '0.08')]:
+                with self.subTest(tool=tool):
+                    script = f'set ::TimeQuestInfo(nameofexecutable) {tool}\n' + gpu.cpu_hold_sdc(scope)
+                    result = subprocess.run(
+                        ['tclsh'], input=script, cwd=work, capture_output=True, text=True, check=True
+                    )
+                    self.assertEqual(result.stderr, '')
+                    self.assertEqual(result.stdout.strip(), target)
+
     def test_setup_program_is_repeatable_and_fits_the_rom(self):
         template = (gpu.RTL / 'psx_perspective.sv.in').read_text()
         rtl = gpu.assemble(template)

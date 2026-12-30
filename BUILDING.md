@@ -79,7 +79,9 @@ image is required.
 
 Compile `build/gpu/project/apf_top.qpf` with Quartus. Pair the bitstream
 with `build/gpu/interact.json`. The default is seed 5 with one worker.
-`--extra-hold` adds 80 ps to the CPU hold requirements. Check full timing
+`--extra-hold` adds 80 ps to the CPU hold requirements on all nine related
+clock pairs. The router targets an additional 80 ps to reduce small
+post-route misses. Both targets add to the device uncertainty. Check full timing
 and run `quartus_sta -t /absolute/path/to/scripts/audit_pocket_gpu_options.tcl`
 from `project/` in a copy of the routed build for the control crossings.
 
@@ -102,6 +104,13 @@ and draw order stay unchanged. No subpixel positions or shared scene
 depth are recovered. Nonplanar surfaces and UI can match the heuristic.
 Switch back to **Original** for popping, stretching or slower rendering.
 Omit `--perspective` to exclude the mapper and its menu choices from the fit.
+
+Setup checks the texture spans first. A synchronous ROM and a dual-port
+scratch RAM feed a single integer adder. Fetch and operand reads overlap
+execution, pausing for multiply, reciprocal and data dependencies. Accepted
+quads take 899 enabled setup clocks. Rows need 19 clocks to prime the
+divider, then it can supply a coordinate pair per clock. This work can
+outweigh the benefit of skipping clipped pixels.
 
 ### Polygon engine
 

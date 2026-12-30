@@ -130,6 +130,22 @@ def clip(a, b):
         '   igpu_poly : entity work.gpu_poly\n   port map\n   (',
         '   igpu_poly : entity work.gpu_poly\n   port map\n   (\n      paceOn               => paceOn, -- pocket-turbo-clip',
     )
+    # Do not route the clipped span start through the pixel incrementer.
+    a = replace(
+        a,
+        """   process (all) variable a : signed(11 downto 0); variable ld : std_logic; begin
+      ld := al_b(state = PREPARELINE);
+      for i in 0 to 11 loop a(i) := (ld and xStartC(i)) or (not ld and xPos(i)); end loop;
+      xNx <= a + signed'('0' & not ld);
+   end process;""",
+        """   -- Only advancing an active span needs a carry chain. A clipped
+   -- first column goes directly to the right boundary comparison.
+   xNx <= xStartC when state = PREPARELINE else xPos + 1;""",
+    )
+    same_edge = "xStart(43 downto 32) = xEnd(43 downto 32)"
+    if a.count(same_edge) != 2:
+        raise ValueError('Expected two empty span comparisons')
+    a = a.replace(same_edge, "xLong(43 downto 32) = xShort(43 downto 32)")
     return a, b
 
 
@@ -318,6 +334,19 @@ def menu(document, perspective):
     return document
 
 
+def cpu_hold_sdc(scope):
+    # Tighten the router's target without changing the reported margin.
+    return (
+        '\nset pocket_cpu_hold_ns 0.08\n'
+        '# The router gets 80 ps more margin. TimeQuest still checks the\n'
+        '# ordinary extra 80 ps on top of derived device uncertainty.\n'
+        'if {$::TimeQuestInfo(nameofexecutable) eq "quartus_fit"} {\n'
+        '    set pocket_cpu_hold_ns 0.16\n'
+        '}\n'
+        f'source "{scope}"\n'
+    )
+
+
 def prepare(source, out, settings, seed, jobs, extra_hold, perspective):
     if source.resolve() in out.resolve().parents:
         raise ValueError('Put output outside the input tree')
@@ -350,7 +379,7 @@ def prepare(source, out, settings, seed, jobs, extra_hold, perspective):
             raise ValueError('Unexpected clock uncertainty in the source project')
         scope = 'pocket_cpu_hold_scope.tcl'
         files[scope] = (ROOT / 'scripts' / scope).read_text()
-        files['pocket.sdc'] = constraints + f'\nset pocket_cpu_hold_ns 0.08\nsource "{scope}"\n'
+        files['pocket.sdc'] = constraints + cpu_hold_sdc(scope)
 
     if perspective:
         files[poly] = uv.poly(files[poly])
