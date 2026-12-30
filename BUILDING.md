@@ -29,6 +29,27 @@ make test
 This runs the Python checks and the RTL simulations. No BIOS or game image
 is needed.
 
+### Check GPU divider restart on 0.6.5
+
+A GP1(01h) command can abort a polygon while its GPU edge divisions
+are still in flight. A new operation 47 or 48 clocks after the old
+start can then see the old completion. To reproduce and apply the
+fix to a separate copy, set `SOURCE` to the extracted release directory
+containing `project/`. Choose a clean input and a new output directory.
+
+```bash
+python3 scripts/run_gpu_restart.py "$SOURCE" --expect-stale
+python3 scripts/prepare_gpu_restart.py "$SOURCE" /tmp/psx-restart
+python3 scripts/run_gpu_restart.py /tmp/psx-restart
+```
+
+The GHDL test extracts the actual GPU divider from `project/save-states/gpu.vhd`.
+It checks 52 restart gaps and the timing and data of 56 valid results.
+The first run expects two stale completions, the second zero. The patch
+is restricted to the identified GPU divider in the release archive. It
+does not change the CPU divider or the menu. To rebuild, compile the
+copy's `project/apf_top.qpf` in Quartus Prime Lite 25.1.
+
 ## Rebuild a release
 
 Every release comes with `GuardianSoul.PlayStation_<version>_<date>_source.tar.gz`: the exact
