@@ -36,6 +36,54 @@ Quartus project its bitstream was built from, with all its sources. Open
 `project/apf_top.qpf` in Quartus Prime Lite 25.1 and compile. The fitter
 seed is already set in `apf_top.qsf`.
 
+### Optional Dock multitap project
+
+Start with both archives from [v0.6.5](https://github.com/GuardianSoul/openfpga-PlayStation/releases/tag/v0.6.5).
+Extract the source to `source/` (containing `project/` and `repo/`) and the
+SD package to `stock/`. From this checkout, with the tools above on PATH,
+use a fresh destination outside the source tree.
+
+```bash
+python3 -B scripts/prepare_pocket_multitap.py source build/tap \
+    --interact stock/Cores/GuardianSoul.PlayStation/interact.json --extra-hold
+python3 -B scripts/run_pocket_multitap.py build/tap
+```
+
+The generator leaves the release and pinned references intact. Compile
+`build/tap/project/apf_top.qpf` and use the accompanying `build/tap/interact.json`
+with the resulting bitstream. The default seed is 5 with one worker.
+`--extra-hold` adds 80 ps to the CPU hold requirements. Check full timing,
+then run `quartus_sta -t /absolute/path/to/scripts/audit_pocket_multitap.tcl`
+from the `project/` directory of a copy of the routed build. This checks
+all 134 retained launch bits of the extended P2 handshake at four corners.
+
+**Controller / Multitap** reuses ID 55 at `0x50000040`. Digital (0, default)
+and DualShock (1) keep ordinary P1 and P2. For games with multitap support,
+connect controllers in player order and choose the port before starting.
+
+| Setting | Port 1 | Port 2 |
+| --- | --- | --- |
+| Tap 1 Digital (2) or DualShock (3) | A–D = P1–P4 | Empty |
+| Tap 2 Digital (4) or DualShock (5) | P1 | A–C = P2–P4, D empty |
+
+Physical controller routing takes priority on the selected port. P1 is
+always present. P3 and P4 use P2's button positions. Analog pads start
+in analog mode. Use L3 + R3 + Down or Up for digital or analog reporting
+unless the game has locked the pad. Changing layout resets tap state.
+Disconnecting an extra pad clears its queued command and configuration.
+Motor maps are emulated without Dock rumble. The single virtual card
+stays on port 1, slot A. Tap state is volatile across save-state loads.
+
+The benches exercise button and stick handoff, addressed and 35-byte
+polls, slot configuration, hotplug, physical routing, SIO interrupts and
+card transactions. To add a serial log, append
+`--replay digital 1 trace.txt pads.txt` (also `analog` and port 2).
+Each trace line gives start-of-selection (0/1), port, hex TX and RX bytes
+and ACK (0/1). Each selection has one pads line with a frame number and
+four active-low hex button words. For analog pads append four hex
+32-bit stick words (low byte first axis, `80808080` centered).
+Both files may be gzip-compressed with a `.gz` suffix.
+
 ## Make a release
 
 The scripts in `scripts/` generate the Quartus project (`prepare_full_pocket.py`,
