@@ -313,6 +313,19 @@ def menu(document):
     return document
 
 
+def cpu_hold_sdc(scope):
+    # Tighten the router's target without changing the reported margin.
+    return (
+        '\nset pocket_cpu_hold_ns 0.08\n'
+        '# The router gets 80 ps more margin. TimeQuest still checks the\n'
+        '# ordinary extra 80 ps on top of derived device uncertainty.\n'
+        'if {$::TimeQuestInfo(nameofexecutable) eq "quartus_fit"} {\n'
+        '    set pocket_cpu_hold_ns 0.16\n'
+        '}\n'
+        f'source "{scope}"\n'
+    )
+
+
 def prepare(source, out, settings, seed, jobs, extra_hold):
     if source.resolve() in out.resolve().parents:
         raise ValueError('Put output outside the input tree')
@@ -357,7 +370,7 @@ def prepare(source, out, settings, seed, jobs, extra_hold):
             raise ValueError('Unexpected clock uncertainty in the source project')
         scope = 'pocket_cpu_hold_scope.tcl'
         files[scope] = (ROOT / 'scripts' / scope).read_text()
-        files['pocket.sdc'] = constraints + f'\nset pocket_cpu_hold_ns 0.08\nsource "{scope}"\n'
+        files['pocket.sdc'] = constraints + cpu_hold_sdc(scope)
     files['apf_top.qsf'] = qsf
     if (project / 'db').exists() or (project / 'output_files').exists():
         raise ValueError('Use a clean release source archive as the input')

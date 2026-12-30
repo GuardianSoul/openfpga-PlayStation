@@ -52,7 +52,10 @@ python3 -B scripts/run_pocket_multitap.py build/tap
 The generator leaves the release and pinned references intact. Compile
 `build/tap/project/apf_top.qpf` and use the accompanying `build/tap/interact.json`
 with the resulting bitstream. The default seed is 5 with one worker.
-`--extra-hold` adds 80 ps to the CPU hold requirements. Check full timing,
+`--extra-hold` adds 80 ps to the CPU hold requirements on all nine
+related clock pairs. The router targets a further 80 ps to reduce
+post-route misses. Both margins add to the derived device uncertainty.
+Check full timing,
 then run `quartus_sta -t /absolute/path/to/scripts/audit_pocket_multitap.tcl`
 from the `project/` directory of a copy of the routed build. This checks
 all 134 retained launch bits of the extended P2 handshake at four corners.
