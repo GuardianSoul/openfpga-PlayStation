@@ -484,6 +484,108 @@ void clip() {
     std::printf("PASS %d Turbo clip cases with matching pixels and UV\n", n);
 }
 
+// Queue an indexed draw behind a direct draw. Align the CPU reset with the
+// first CLUT pulse, or two GPU clocks later when wrap state can be live.
+static void palette_retry(bool enabled, bool wrap, int delay) {
+    for (int k = 0; k < 16; k++) {
+        Test t;
+        t.d.texturefilter = enabled;
+        t.gp0(0xe3000000u | 24u | (28u << 10));
+        t.gp0(0xe4000000u | (38u + k % 4) | ((34u + k / 4) << 10));
+        auto first = quad, indexed = quad;
+        first[4] = uv(120, 8, 0x100);
+        indexed[2] = uv(8, 8, wrap ? 63 : 1);
+        indexed[4] = uv(120, 8, 0x08d);
+        t.submit(first);
+        t.submit(indexed, 7);
+        for (int i = 0; !t.d.poly_palette && i < 20000; i++)
+            t.tick();
+        CHECK(t.d.poly_palette);
+        if (t.n & 1)
+            continue;
+        CHECK(!t.d.palette_request);
+        t.run(delay);
+        t.gp1(0);
+        CHECK(t.d.soft_reset);
+        t.run(2);
+        CHECK(!t.d.soft_reset && !t.d.palette_request && !t.d.pal_fetched);
+        int before = t.reads;
+        t.run(512);
+        CHECK(t.reads == before);
+        // Either repeat the same 8-bit page, or replace the interrupted
+        // 16+240 wrap at X=1008 with a single 4-bit fetch at X=16.
+        if (wrap) {
+            indexed[2] = uv(8, 8, 1);
+            indexed[4] = uv(120, 8, 0x00d);
+        }
+        t.area();
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            if (attempt) {
+                t.gp1(0x01000000u);
+                t.run(16);
+                CHECK(!t.d.pal_fetched);
+            }
+            before = t.reads;
+            t.submit(indexed, 7);
+            t.run(512);
+            CHECK(t.d.pal_fetched && t.d.pal8 == !wrap);
+            CHECK(t.reads == before + 1 && t.d.req_x == 16);
+            CHECK(t.d.req_words == (wrap ? 16 : 256));
+            int pixels = t.count;
+            t.gp0(indexed[7]);
+            t.gp0(indexed[8]);
+            t.wait();
+            // A truncated CLUT loses pixels for the fixture's high indices.
+            CHECK(t.count == pixels + 128);
+        }
+        return;
+    }
+    CHECK(false);
+}
+
+// Populate a texture entry in generation 1. Reusing that generation
+// requires a complete 256-slot sweep, even if reset interrupts it.
+static void rollover(bool enabled, int delay, Word command) {
+    Test t;
+    t.d.texturefilter = enabled;
+    auto packet = quad;
+    packet[4] = uv(120, 8, 0x100);
+    auto draw = [&]() {
+        t.gp0(0xe3000000u | 25u | (28u << 10));
+        t.gp0(0xe4000000u | 25u | (28u << 10));
+        t.submit(packet);
+        t.wait();
+    };
+    draw();
+    CHECK(t.d.generation == 1 && t.reads == 1 && t.count == 1 && t.d.tag_addr > 8);
+    for (int i = 0; i < 254; i++) {
+        t.gp0(0x01000000u);
+        t.run(8);
+    }
+    CHECK(t.d.generation == 255);
+    t.gp0(0x01000000u);
+    for (int j = 0; j < 32 && t.d.generation == 255; j++)
+        t.tick();
+    CHECK(t.d.generation == 1);
+    t.run(delay);
+    t.gp1(command);
+    t.run(330);
+    CHECK(t.d.clear_addr == 0);
+    int before = t.reads;
+    draw();
+    CHECK(t.reads == before + 1 && t.count == 2);
+}
+
+static void cache_reset(bool enabled) {
+    for (bool wrap : {false, true})
+        for (int delay : {0, 2})
+            palette_retry(enabled, wrap, delay);
+    for (Word cmd : {0u, 0x01000000u})
+        for (int delay : {0, 127, 252, 280})
+            rollover(enabled, delay, cmd);
+    std::printf("PASS UV=%d indexed resets, 8 palette reloads and 8 texture tag sweeps\n", enabled);
+}
+
 int main(int argc, char **argv) {
     setbuf(stdout, nullptr);
     try {
@@ -500,6 +602,9 @@ int main(int argc, char **argv) {
             pause_and_modes();
         partial_palette();
         pixel_abort();
+        cache_reset(false);
+        if (projection)
+            cache_reset(true);
         clip();
         large_draw();
         timeout_test();

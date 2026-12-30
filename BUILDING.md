@@ -108,10 +108,17 @@ Omit `--perspective` to exclude the mapper and its menu choices from the fit.
 Both builds skip invisible scanline work in Turbo mode, retaining the
 destination read origin for masked or blended draws. A textured polygon
 can extend its 1,048,575-clock timeout only if a textured pixel was issued
-in that interval, up to four intervals total. GPU reset drops pending
-polygon strobes and stale pipeline validity. Command-buffer reset allows
-in-flight pixels to drain once. The fast-forward mark shares repeated
-lookup words to reduce logic use.
+in that interval, up to four intervals total. The fast-forward mark shares
+repeated lookup words to reduce logic use.
+
+GPU reset drops pending polygon strobes, stale pipeline validity and
+unfinished palette requests, including a wrapped read at the right edge
+of VRAM. A texture cache sweep already in progress must finish before
+the GPU reuses the oldest tag generation. A [command-buffer reset](https://psx-spx.consoledev.net/graphicsprocessingunitgpu/#gp101h-reset-command-buffer)
+invalidates the palette and lets pixels already in flight drain once.
+The packet tests check burst lengths, changed palette formats and pixel
+counts on retry. They also interrupt cache sweeps at several offsets
+after 255 cache clears and require the next textured draw to refetch.
 
 ## Repository layout
 

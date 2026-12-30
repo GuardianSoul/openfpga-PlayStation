@@ -133,9 +133,10 @@ def clip(a, b):
     return a, b
 
 
-# Only the strobe and validity logic changes. No pixel payload or shader reset.
-EDITS = {
-    "gpu-recip/gpu_poly.vhd": (
+# Cancel aborted pixel strobes and palette transactions, but complete tag invalidations.
+EDITS = (
+    (
+        "gpu-recip/gpu_poly.vhd",
         "            dreqHold <= '0';\n",
         "            -- gpu-abort-pulses: drop the interrupted packet's one-clock strobes\n"
         "            drawModeNew <= '0';\n"
@@ -143,14 +144,33 @@ EDITS = {
         "            pipeline_new <= '0';\n",
         "            wdTexel <= '0'; wdProgress <= '0'; wdExtra <= \"00\";\n",
     ),
-    "gpu-tag-lookahead/gpu_pixelpipeline.vhd": (
+    (
+        "gpu-tag-lookahead/gpu_pixelpipeline.vhd",
         "            stage1_valid   <= '0';\n",
         "            -- gpu-abort-pulses: flush stage 2 and the saved stall input\n"
         "            stage2_valid   <= '0';\n"
-        "            pipeline_stall_1 <= '0';\n",
+        "            pipeline_stall_1 <= '0';\n"
+        "            textPalReq <= '0';\n"
+        "            textPalRest <= (others => '0');\n"
+        "            -- Generation 1 is reused only after all old tags are cleared.\n"
+        "            if (state = CLEARTAGS) then state <= CLEARTAGS; end if;\n",
         "            stage3_valid   <= '0';\n",
     ),
-}
+    (
+        "gpu-tag-lookahead/gpu_pixelpipeline.vhd",
+        "            if (clearCachePalette = '1') then\n",
+        "               textPalReq       <= '0';\n",
+        "               textPalFetched   <= '0';\n",
+    ),
+    (
+        "save-states/gpu.vhd",
+        "               GPUSTAT_ReadyRecCmd    <= '1';\n            end if;\n",
+        "            -- GP1(01h) also invalidates the CLUT, including when idle.\n"
+        "            if (drawer_reset = '1') then pipeline_clearCachePalette <= '1'; end if;\n",
+        "            if (softReset = '1') then\n"
+        "               proc_idle              <= '1'; proc_idle_pace <= '1';\n",
+    ),
+)
 
 
 def smooth_top(text):
@@ -345,7 +365,7 @@ def prepare(source, out, settings, seed, jobs, extra_hold, perspective):
 
     # Keep the incoming line endings for the unmodified pipeline source.
     data = {name: value.encode('utf8') for name, value in files.items()}
-    for name, (before, patch, after) in EDITS.items():
+    for name, before, patch, after in EDITS:
         text = data[name] if name in data else (project / name).read_bytes()
         newline = b'\r\n' if b'\r\n' in text else b'\n'
         anchor = (before + after).encode('ascii').replace(b'\n', newline)
