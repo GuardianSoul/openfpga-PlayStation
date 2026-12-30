@@ -29,13 +29,6 @@ make test
 This runs the Python checks and the RTL simulations. No BIOS or game image
 is needed.
 
-## Rebuild a release
-
-Every release comes with `GuardianSoul.PlayStation_<version>_<date>_source.tar.gz`: the exact
-Quartus project its bitstream was built from, with all its sources. Open
-`project/apf_top.qpf` in Quartus Prime Lite 25.1 and compile. The fitter
-seed is already set in `apf_top.qsf`.
-
 ### Check GPU divider restart on 0.6.5
 
 A GP1(01h) command can abort a polygon while its GPU edge divisions
@@ -55,7 +48,14 @@ It checks 52 restart gaps and the timing and data of 56 valid results.
 The first run expects two stale completions, the second zero. The patch
 is restricted to the identified GPU divider in the release archive. It
 does not change the CPU divider or the menu. To rebuild, compile the
-copy's `project/apf_top.qpf` as above.
+copy's `project/apf_top.qpf` in Quartus Prime Lite 25.1.
+
+## Rebuild a release
+
+Every release comes with `GuardianSoul.PlayStation_<version>_<date>_source.tar.gz`: the exact
+Quartus project its bitstream was built from, with all its sources. Open
+`project/apf_top.qpf` in Quartus Prime Lite 25.1 and compile. The fitter
+seed is already set in `apf_top.qsf`.
 
 ## Make a release
 
