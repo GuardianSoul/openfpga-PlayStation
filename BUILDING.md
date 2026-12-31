@@ -69,6 +69,12 @@ released core exactly, use its source archive (see above).
 | `references/` | Pinned upstream projects (submodules) |
 | `licenses/` | License texts for project and third-party code |
 
+## Experimental GTE project
+
+See [GTE texture mapping](sim/pocket/gte/README.md) for the separate
+0.6.5 project, its prerequisites, simulation and timing checks. This
+target omits save states, sleep, fast-forward and Analogizer/SNAC.
+
 ## Contributing
 
 Pull requests and issues are welcome. Keep upstream files unmodified under
