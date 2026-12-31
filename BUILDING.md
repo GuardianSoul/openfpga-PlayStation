@@ -74,3 +74,36 @@ released core exactly, use its source archive (see above).
 Pull requests and issues are welcome. Keep upstream files unmodified under
 `references/`; changes to upstream logic belong in a `scripts/prepare_*.py`
 patch with a simulation check. New files should carry an SPDX license line.
+
+## Polygon timeout and optional Turbo row scheduling
+
+From the checkout, point `SRC` at an extracted 0.6.5 source archive with
+`project/` and `repo/`. Use a new output directory outside that archive.
+
+```bash
+python3 scripts/run_gpu_rows.py "$SRC" --timeouts
+python3 scripts/prepare_gpu_rows.py "$SRC" build/guard
+python3 scripts/prepare_gpu_rows.py "$SRC" build/rows --pipeline --seed 3 --jobs 1
+```
+
+The first preparation changes timeout handling alone. A polygon that times
+out must leave the engine idle with no pixel strobe and no unissued early
+read. The port can still finish a read it accepted. The fix leaves the
+watchdog length, FIFO handshakes and shared line engine alone. It covers
+stalled draws and does not resynchronize a truncated GP0 packet.
+
+`--pipeline` also overlaps row products when the existing Turbo Mode is
+on at command entry. The multiplier accepts the next gradient and screen
+coordinate while an accumulator adds the previous product. Row setup for
+RGB, UV and RGB+UV takes 7, 5 and 11 enabled clocks respectively, down
+from 12, 8 and 20. The arithmetic and drawing order stay the same. With
+Turbo off, the original issue interval applies. Changes during a draw take
+effect on the next draw. No menu or platform firmware change is required.
+
+The simulation uses GHDL with the release polygon, reciprocal unit and lane
+dividers, small models of the vertex memories and accumulators, and a
+controlled VRAM responder. It compares ordered VRAM reads and pixel fields
+with and without backpressure. Omit `--timeouts` for a quick run. The longer
+run also reproduces the faults on unmodified RTL before checking the fixes
+over complete 20-bit watchdog intervals. No game, BIOS or shortened timer is
+used. A full build still needs timing checks before hardware use.
