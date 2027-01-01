@@ -1205,53 +1205,6 @@ def raster(project):
     )
     path.write_text(text)
 
-    path = project / "psx_uv_ratio.sv"
-    text = path.read_text()
-    text = change(
-        text,
-        '// Last step of a perspective interpolator.\n',
-        '// Last step of a perspective interpolator, isolated arithmetic experiment.\n',
-    )
-    text = change(
-        text,
-        """\
-    // Combined remainder and quotient. Each bit step consumes the most
-    // significant unprocessed dividend bit and appends one quotient bit.
-    function automatic [27:0] divide_step(input [27:0] qr, input [19:0] den);
-        // With remainder < den the difference is in [-den,den).
-        // Bit 20 is its sign despite the unsigned dividend.
-        reg [20:0] diff;
-        begin
-            diff = qr[27:7] - {1'b0,den};
-            divide_step = {diff[20] ? qr[26:7] : diff[19:0], qr[6:0], ~diff[20]};
-""",
-        """\
-    // Non-restoring division. After the first trial qr[0] is the
-    // previous quotient bit. When zero the stored high part encodes
-    // r-den instead of r. In that case add the divisor after doubling.
-    // The trial lies in [-den,den) and bit 20 is its sign.
-    function automatic [27:0] trial_step(input [27:0] qr, input [19:0] den, input first);
-        reg [20:0] diff;
-        reg subtract;
-        begin
-            subtract = first | qr[0];
-            diff = qr[27:7] + ({1'b0,den} ^ {21{subtract}}) + {20'b0,subtract};
-            trial_step = {diff[19:0],qr[6:0],~diff[20]};
-""",
-    )
-    text = change(
-        text,
-        """\
-            a <= divide_step(qu[i],d[i]);
-            b <= divide_step(qv[i],d[i]);
-""",
-        """\
-            a <= trial_step(qu[i],d[i],i==0);
-            b <= trial_step(qv[i],d[i],i==0);
-""",
-    )
-    path.write_text(text)
-
 
 def resources(project):
     """Make room in the separate build. Preserve the memory card and four Dock pad routes."""

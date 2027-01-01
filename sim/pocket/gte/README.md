@@ -6,6 +6,10 @@ with a perspective calculation that also works on individual triangles. It can
 use fractional vertex positions for the triangle edges. The regular build is
 unchanged.
 
+**Already have projected vertices?** The [standalone texture unit](texture/README.md)
+accepts native or doubled sample positions. It needs only two RTL files and
+has its own Verilator test. You can use it without building the core below.
+
 **Use a separate core identity for hardware testing.** This design omits save
 states, sleep, fast-forward and the Analogizer/SNAC interface to make room.
 Keep the cartridge slot empty. Turbo, the emulated memory card and four Dock

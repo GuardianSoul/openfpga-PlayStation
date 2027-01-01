@@ -16,7 +16,13 @@ import tempfile
 import prepare_pocket_gte_wiring as wiring
 
 RTL = Path(__file__).resolve().parents[1] / 'rtl/pocket/gte'
-BLOCKS = ('psx_zip_z.sv', 'psx_projected_fifo.sv', 'psx_vertex_sampler.sv', 'psx_vertex_shader.sv')
+BLOCKS = (
+    'psx_zip_z.sv',
+    'psx_projected_fifo.sv',
+    'psx_vertex_sampler.sv',
+    'psx_vertex_shader.sv',
+    'psx_uv_ratio.sv',
+)
 OLD_SHADER = 'project/psx_perspective.sv'
 # SHA-256 of (sorted path, NUL, raw SHA-256 of contents) for all project and
 # repo inputs except the unused quad shader, which has two implementations.
