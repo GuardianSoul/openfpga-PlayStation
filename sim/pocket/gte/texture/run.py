@@ -12,9 +12,10 @@ HERE = Path(__file__).resolve().parent
 EXPORT = HERE.parents[3] / 'scripts/export_pocket_texture.py'
 
 
-def build(root, scale, fault=None):
+def build(root, scale, fault=None, paired=False):
     folder = root / str(scale)
-    subprocess.run([sys.executable, '-B', EXPORT, folder, '--scale', str(scale)], check=True)
+    options = ['--paired'] if paired else []
+    subprocess.run([sys.executable, '-B', EXPORT, folder, '--scale', str(scale), *options], check=True)
     shader = folder / 'psx_vertex_shader.sv'
     if fault:
         old, new = fault
@@ -37,7 +38,7 @@ def build(root, scale, fault=None):
             '--top-module',
             'psx_vertex_shader',
             '-CFLAGS',
-            f'-std=c++17 -DSCALE={scale}',
+            f'-std=c++17 -DSCALE={scale}' + (' -DPAIRED' if paired else ''),
             folder / 'psx_uv_ratio.sv',
             shader,
             HERE / 'check.cpp',
@@ -56,20 +57,26 @@ def build(root, scale, fault=None):
         if result.returncode:
             raise RuntimeError(result.stderr)
         print(result.stdout.strip())
-        return output.read_bytes()
+        return output.read_bytes(), output.with_suffix('.bin.all').read_bytes()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--paired', action='store_true', help='also compare both grids with paired trials')
     parser.add_argument('--faults', action='store_true', help='also break the grid and first-row guard')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         native = build(root, 1)
         doubled = build(root, 2)
-        if not native or doubled != native:
+        if not native[0] or doubled[0] != native[0]:
             raise RuntimeError('The common grid differs')
         print('PASS every original texture selection matches')
+        if args.paired:
+            for scale, reference in enumerate((native, doubled), start=1):
+                if build(root / 'paired', scale, paired=True) != reference:
+                    raise RuntimeError(f'Paired trial mismatch at scale {scale}')
+                print(f'PASS all texture and fallback decisions match at scale {scale}')
         if args.faults:
             for index, change in enumerate(
                 [
@@ -79,7 +86,7 @@ def main():
                     ('loaded && row_selected &&', 'loaded &&'),
                 ]
             ):
-                build(root / f'fault{index}', 2, change)
+                build(root / f'fault{index}', 2, change, paired=args.paired)
 
 
 if __name__ == '__main__':

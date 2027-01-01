@@ -9,6 +9,7 @@
 #include <iostream>
 #include <random>
 #include <stdexcept>
+#include <string>
 
 using Wide = __int128;
 struct Vertex {
@@ -17,6 +18,13 @@ struct Vertex {
 using Triangle = std::array<Vertex, 3>;
 constexpr int scale = SCALE;
 constexpr int unit = 8 / scale;
+#ifdef PAIRED
+constexpr int divider_edges = 4;
+#else
+constexpr int divider_edges = 8;
+#endif
+constexpr int short_wait = 11 + divider_edges;
+constexpr int long_wait = 16 + divider_edges;
 
 static void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error(message);
@@ -84,7 +92,7 @@ struct Reference {
 struct Test {
     Vpsx_vertex_shader h;
     std::mt19937 jitter{7123};
-    std::ofstream native;
+    std::ofstream native, all;
     int clocks = 0, disabled = 0, stalls = 0, launches = 0, rows = 0, dots = 0;
     int mapped = 0, odd = 0, distinct = 0, common = 0;
     int fastest = 1000, slowest = 0, short_rows = 0, long_rows = 0;
@@ -175,9 +183,9 @@ struct Test {
             check(++warm <= 32, "warm-up timeout");
             cycle();
         }
-        if (warm == 19)
+        if (warm == short_wait)
             ++short_rows;
-        else if (warm == 24)
+        else if (warm == long_wait)
             ++long_rows;
         else
             throw std::runtime_error("unexpected warm-up");
@@ -190,6 +198,7 @@ struct Test {
                 throw std::runtime_error("texture mismatch");
             }
             ++dots;
+            all.write(reinterpret_cast<const char *>(&observed), sizeof observed);
             mapped += observed >= 0;
             if (x % scale == 0 && y % scale == 0) {
                 if (record) {
@@ -253,6 +262,8 @@ struct Test {
     void run(const char *path) {
         native.exceptions(std::ios::badbit | std::ios::failbit);
         native.open(path, std::ios::binary);
+        all.exceptions(std::ios::badbit | std::ios::failbit);
+        all.open(std::string(path) + ".all", std::ios::binary);
         h.start = h.start_row = h.step = 0;
         h.first_x = h.first_y = 0;
         cancel(true);
@@ -323,10 +334,12 @@ struct Test {
         }
         cancel(true);
         native.close();
+        all.close();
         check(stalls && disabled && short_rows && long_rows && mapped && mapped < dots, "missing coverage");
         check(common == 237568 && (scale == 1 || (odd && distinct)), "missing sample positions");
         std::cout << "PASS scale=" << scale << " launches=" << launches << " setup=" << fastest << ".."
-                  << slowest << " rows=" << rows << " warm19=" << short_rows << " warm24=" << long_rows
+                  << slowest << " rows=" << rows << " warm" << short_wait << "=" << short_rows
+                  << " warm" << long_wait << "=" << long_rows
                   << " dots=" << dots << " mapped=" << mapped << " common=" << common
                   << " subpixels=" << odd << " changed=" << distinct << " CE_stalls=" << disabled
                   << " held=" << stalls << "\n";

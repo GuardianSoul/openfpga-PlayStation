@@ -18,6 +18,21 @@ grids. Compile `psx_vertex_shader.sv` and
 `psx_uv_ratio.sv` together. Instantiate `psx_vertex_shader`. Include only
 one implementation of `psx_uv_ratio` if you also have the quad experiment.
 
+To shorten row startup on either grid, add `--paired` to the export command.
+For example, the following export uses the native grid and a four-stage
+divider.
+
+```sh
+python3 -B scripts/export_pocket_texture.py build/uv4 --scale 1 --paired
+```
+
+Each stage performs two consecutive division trials on the same
+denominator. The result arrives four enabled clocks sooner per row.
+Throughput stays at one coordinate pair per enabled clock. The extra
+combinational work per stage can limit the clock frequency. Check timing
+in the receiving design. Both the default export and the full Pocket
+project keep the original eight-stage divider.
+
 ## Vertex inputs
 
 Supply the unsorted A, B, C triangle. For the usual quad split the second
@@ -102,7 +117,7 @@ Use Python 3.10+, Verilator 5 and a C++17 compiler supporting `__int128`.
 No game files, BIOS, other PRs or source archives are required.
 
 ```sh
-python3 -B sim/pocket/gte/texture/run.py --faults
+python3 -B sim/pocket/gte/texture/run.py --paired --faults
 ```
 
 The test builds both exports, evaluates each dot from fixed-point planes
@@ -112,9 +127,12 @@ lie outside the rendered triangle. It also checks all six orderings of a
 maximum-span triangle, negative anchors, raw Z from 1 to 65535, row
 restarts, flushes, clock enables and stalls. The four optional faults
 drop the low X bit, drop the low Y bit, use the wrong step and bypass
-the first-row guard.
+the first-row guard. With `--paired` the test also compares every output
+from the two divider variants, including all subpixel samples and affine
+fallbacks. Fault injection uses the selected divider.
 
 In these stimuli setup took 264–335 enabled clocks including launch.
-Priming a row took 19 or 24 further enabled clocks after `start_row`.
+Priming a row took 19 or 24 further enabled clocks after `start_row` by
+default, or 15 or 20 with `--paired`.
 Use the handshake for both. These counts exclude memory traffic, texture
 lookups and the rest of the GPU.

@@ -44,13 +44,50 @@ def specialize(source, scale):
     return source
 
 
-def export(output, scale):
+def pair_trials(source):
+    """Keep the division and fallback rules. Do two trials on each enabled edge."""
+    old = """        reg [27:0] a,b;
+        always @(posedge clk) if (ce) begin
+            a <= trial_step(qu[i],d[i],i==0);
+            b <= trial_step(qv[i],d[i],i==0);"""
+    new = """        // A digit pair consumes the same denominator. Only the
+        // first trial of the entire quotient forces a subtraction.
+        wire [27:0] mid_u=trial_step(qu[i],d[i],i==0);
+        wire [27:0] mid_v=trial_step(qv[i],d[i],i==0);
+        reg [27:0] a,b;
+        always @(posedge clk) if (ce) begin
+            a <= trial_step(mid_u,d[i],1'b0);
+            b <= trial_step(mid_v,d[i],1'b0);"""
+    for before, after, count in (
+        ('appears at edge 8.', 'appears at edge 4.', 1),
+        ('qu [0:8], qv [0:8]', 'qu [0:4], qv [0:4]', 1),
+        ('d [0:7]', 'd [0:3]', 1),
+        ('[7:0] active, good;', '[3:0] active, good;', 1),
+        ("<= 8'b0;", "<= 4'b0;", 2),
+        ('[6:0],in_valid', '[2:0],in_valid', 2),
+        ('i<8;i=i+1) begin: g_bit', 'i<4;i=i+1) begin: g_pair', 1),
+        (old, new, 1),
+        ('if (i<7)', 'if (i<3)', 1),
+        ('active[7]', 'active[3]', 1),
+        ('good[7]', 'good[3]', 3),
+        ('qu[8][7:0]', 'qu[4][7:0]', 1),
+        ('qv[8][7:0]', 'qv[4][7:0]', 1),
+    ):
+        if source.count(before) != count:
+            raise ValueError(f'Unexpected divider source near {before!r}')
+        source = source.replace(before, after)
+    return source
+
+
+def export(output, scale, paired=False):
     if scale not in (1, 2):
         raise ValueError('Expected 1 or 2 samples per axis')
     shader = 'psx_vertex_shader.sv'
     ratio = 'psx_uv_ratio.sv'
     text = specialize((RTL / shader).read_text(), scale)
     divider = (RTL / ratio).read_bytes()
+    if paired:
+        divider = pair_trials(divider.decode()).encode()
     output.mkdir(parents=True)
     (output / shader).write_text(text)
     (output / ratio).write_bytes(divider)
@@ -62,5 +99,8 @@ if __name__ == '__main__':
     parser.add_argument(
         '--scale', type=int, choices=(1, 2), required=True, help='samples per native pixel per axis'
     )
+    parser.add_argument(
+        '--paired', action='store_true', help='two division trials per clock, four fewer waits per row'
+    )
     args = parser.parse_args()
-    export(args.output, args.scale)
+    export(args.output, args.scale, args.paired)
