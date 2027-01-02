@@ -26,8 +26,14 @@ BLOCKS = (
 OLD_SHADER = 'project/psx_perspective.sv'
 # SHA-256 of (sorted path, NUL, raw SHA-256 of contents) for all project and
 # repo inputs except the unused quad shader, which has two implementations.
-INPUT = '797c2056e8ef4a02b2297be283103992eac5b6ac782a5a4b683e4f4d30f1661c'
-OUTPUT = '21fc491a981b9e7a2dc97a2ce8f206fb0b7084a29a76b999798959a47016c1f2'
+# Pin each input to its own output. The second pair includes the registered
+# SDRAM-ready signal from #50, which changes only save-states/core_top.sv.
+PROJECTS = {
+    '797c2056e8ef4a02b2297be283103992eac5b6ac782a5a4b683e4f4d30f1661c':
+        '21fc491a981b9e7a2dc97a2ce8f206fb0b7084a29a76b999798959a47016c1f2',
+    '135af6dfc5e05c0f9008b86648a606b332a54b5a53ede8079c843552d69ab421':
+        'f64c3f2aeb355e4d5efac60c1f29781badc5ac31a753c1373a154238085f5325',
+}
 MENU = 'c4547778506eabcdafb2bd0f18bdc6231cbbe6e01f32470a230b3019e7bf582f'
 
 
@@ -77,7 +83,8 @@ def prepare(source, output):
     source = source.resolve(strict=True)
     if output.is_symlink() or output.exists() or source in output.resolve().parents:
         raise ValueError('Choose a new output directory outside the input tree')
-    if not (source / OLD_SHADER).is_file() or fingerprint(source) != INPUT:
+    expected = PROJECTS.get(fingerprint(source))
+    if not (source / OLD_SHADER).is_file() or expected is None:
         raise ValueError('Need the clean combined 0.6.5 sources, seed 5 and one worker')
     settings = menu((source / 'interact.json').read_bytes())
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -97,9 +104,10 @@ def prepare(source, output):
         wiring.resources(project)
         wiring.constraints(project)
         (staged / 'interact.json').write_bytes(settings)
-        if fingerprint(staged) != OUTPUT:
+        if fingerprint(staged) != expected:
             raise ValueError('The generated sources differ from the tested project')
         staged.rename(output)
+    return expected
 
 
 if __name__ == '__main__':
@@ -109,5 +117,5 @@ if __name__ == '__main__':
         'output', type=Path, help='new directory for the separate test project and interact.json'
     )
     args = parser.parse_args()
-    prepare(args.source, args.output)
-    print('GTE test project', args.output, OUTPUT)
+    digest = prepare(args.source, args.output)
+    print('GTE test project', args.output, digest)

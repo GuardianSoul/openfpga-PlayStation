@@ -71,6 +71,14 @@ files, including the four new modules. Fingerprints pin this test project to
 the measured sources. Recheck any intentional hardware change with the same
 tests and a new fit before updating them.
 
+The optional [registered SDRAM-ready change](https://github.com/GuardianSoul/openfpga-PlayStation/pull/50)
+can be applied before or after GTE preparation. Each input is pinned to the
+output with its matching startup circuit. To use it after the steps above,
+run `python3 -B scripts/prepare_pocket_ready.py build/gte build/registered`
+in a combined checkout. Use the new project for subsequent steps. If using
+the optional GPU row pipeline or writer reset, apply those after GTE
+preparation. The fit figures here refer to the original startup circuit.
+
 The tests exercise the projection FIFO and the actual adapter read stage
 over every input depth, including saturation, missing depth and clipped
 coordinates. They check 1,548 primitives, both halves of quads, clock
