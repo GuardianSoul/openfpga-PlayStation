@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Projected texture coordinates at 1× or 2×
 
+If your renderer supplies projected positions with more than three
+fractional bits, see the [optional Q12.8 input](precise/README.md).
+That export can change grids between triangles.
+
 Use this part on its own if your renderer already has projected positions
 and a positive depth at each vertex. The two SystemVerilog files implement
 triangle setup, scanline evaluation and the final U and V divisions. They
